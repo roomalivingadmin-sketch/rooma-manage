@@ -4,6 +4,7 @@ import { audit, bad, body, conflict, date, db, int, isUuid, me, month, need, not
 import type { Sql } from './core.ts';
 import { attach } from './files.ts';
 import { costs } from './tickets.ts';
+import { monthlyBills } from './units.ts';
 
 export const money = new Hono();
 
@@ -40,13 +41,16 @@ export async function daily() {
   await tx(async t => {
     const r = await t`insert into job_runs(job, day) values ('daily', today()) on conflict do nothing`;
     if (!r.count) return;
-    const late = await applyLateFees(t), allow = await makeAllowances(t);
+    const late = await applyLateFees(t), allow = await makeAllowances(t), members = await monthlyBills(t);
     await t`delete from rate_limits where at < now() - interval '1 day'`;
     await t`delete from sessions where expires_at < now()`;
-    await t`update job_runs set result = ${t.json({ late, allow })} where job = 'daily' and day = today()`;
+    await t`update job_runs set result = ${t.json({ late, allow, members })} where job = 'daily' and day = today()`;
   });
   lastDay = d;
 }
+
+/** 单据抬头用的公司资料（屋主也看得到） */
+export const company = async (t: Sql) => Object.fromEntries((await t`select key, value from settings where key in ('company_name','company_reg_no','company_email','company_phone','company_address','bank_details')`).map(r => [r.key, r.value]));
 
 // ───────── 账单 ─────────
 money.use('/bills/*', need('admin', 'owner')); money.use('/bills', need('admin', 'owner'));
@@ -69,7 +73,7 @@ money.get('/bills/:id', async c => {
   return c.json({ ...b, ...x, ...(k ?? {}), overdue: b.status === 'awaiting_payment' && b.due_date < await today(t),
     items: await t`select * from bill_items where bill_id = ${b.id} order by array_position(array['membership','labor','special_labor','material','special_material','no_access','late_fee'], kind)`,
     payments: await t`select p.*, r.name reviewed_by_name, (select json_agg(json_build_object('id', f.id, 'mime', f.mime)) from files f where f.payment_id = p.id) files from payments p left join users r on r.id = p.reviewed_by where p.bill_id = ${b.id} order by p.submitted_at desc`,
-    bank_details: await setting(t, 'bank_details') });
+    bank_details: await setting(t, 'bank_details'), company: await company(t) });
 });
 
 money.post('/bills', need('admin'), async c => {
@@ -131,7 +135,8 @@ money.post('/bills/:id/void', need('admin'), async c => {
     if (x.status !== 'awaiting_payment') throw conflict('wrong_status', { status: x.status });
     await t`update bills set status = 'void', void_reason = ${reason} where id = ${id}`;
     if (x.kind === 'repair') await t`update tickets set status = 'completed' where id = ${x.ticket_id}`;
-    if (x.kind === 'membership') await t`update service_periods set status = 'cancelled', note = ${reason} where id = ${x.period_id}`;
+    // 第 1 期还没付款就作废 → 整份合约取消；之后某一期作废 → 只免收那个月
+    if (x.kind === 'membership' && x.installment === 1) await t`update service_periods set status = 'cancelled', note = ${reason} where id = ${x.period_id} and status = 'pending_payment'`;
     await audit(t, c, 'bill_voided', 'bill', id, { status: x.status, total_sen: x.total_sen }, { status: 'void' }, reason);
   });
   return c.json({ ok: true });
@@ -200,7 +205,7 @@ money.post('/payments/:id/review', need('admin'), async c => {
     const got = int(b, 'received_sen', 1), on = date(b, 'received_on');
     if (got !== x.total_sen) throw bad('amount_mismatch', { total_sen: x.total_sen });
     if (on > await today(t)) throw bad('field_invalid', { field: 'received_on' });
-    await t`update payments set status = 'approved', reviewed_by = ${u.id}, reviewed_at = now(), review_note = ${note} where id = ${id}`;
+    await t`update payments set status = 'approved', reviewed_by = ${u.id}, reviewed_at = now(), review_note = ${note}, receipt_no = 'RCP-' || lpad(nextval('receipt_no')::text, 5, '0') where id = ${id}`;
     const [bill] = await t`update bills set status = 'paid', paid_on = ${on} where id = ${x.id} returning *`;
     // 按分类入账：会员费、工钱、材料、空跑费、逾期费分开
     const g = await t`select kind, sum(amount_sen)::int s from bill_items where bill_id = ${x.id} group by kind`;
@@ -209,7 +214,7 @@ money.post('/payments/:id/review', need('admin'), async c => {
     if (Object.values(by).reduce((a, n) => a + n, 0) !== got) throw new Error('bill total mismatch');
     for (const [category, amount_sen] of Object.entries(by)) await t`insert into ledger_entries ${t({ entry_date: on, direction: 'in', category, amount_sen, description: x.no, bill_id: x.id, payment_id: id, created_by: u.id })}`;
     if (x.kind === 'repair') await t`update tickets set status = 'paid' where id = ${x.ticket_id}`;
-    if (x.kind === 'membership') { await t`update service_periods set status = 'active' where id = ${x.period_id} and status = 'pending_payment'`; await qualifyReferral(t, c, bill); }
+    if (x.kind === 'membership' && x.installment === 1) { await t`update service_periods set status = 'active' where id = ${x.period_id} and status = 'pending_payment'`; await qualifyReferral(t, c, bill); await monthlyBills(t, x.period_id); }
     await splitLabor(t, bill);
     await audit(t, c, 'payment_verified', 'bill', x.id, { status: x.status }, { no: x.no, status: 'paid', received_sen: got, received_on: on }, note);
   });
@@ -235,7 +240,7 @@ money.post('/payments/:id/reverse', need('admin'), async c => {
     await t`update bills set status = 'awaiting_payment', paid_on = null where id = ${x.id}`;
     if (x.kind === 'repair') await t`update tickets set status = 'awaiting_payment' where id = ${x.ticket_id}`;
     let rewardUsed = false;
-    if (x.kind === 'membership') {
+    if (x.kind === 'membership' && x.installment === 1) {
       await t`update service_periods set status = 'pending_payment' where id = ${x.period_id} and status = 'active'`;
       const [r] = await t`select * from referral_rewards where source_period_id = ${x.period_id} for update`;
       if (r?.status === 'available') await t`update referral_rewards set status = 'void' where id = ${r.id}`;
@@ -351,12 +356,15 @@ money.get('/reports/owner', need('admin', 'owner'), async c => {
   const bl = await t`select b.id, b.no, b.kind, b.status, b.issue_date, b.due_date, b.total_sen, x.name unit_name, k.no ticket_no,
       (select coalesce(sum(amount_sen), 0)::int from bill_items i where i.bill_id = b.id and i.kind in ('material','special_material')) material_sen,
       (select coalesce(sum(amount_sen), 0)::int from bill_items i where i.bill_id = b.id and i.kind in ('labor','special_labor')) labor_sen,
-      (select coalesce(sum(amount_sen), 0)::int from bill_items i where i.bill_id = b.id and i.kind in ('no_access','late_fee')) other_sen
+      (select coalesce(sum(amount_sen), 0)::int from bill_items i where i.bill_id = b.id and i.kind in ('no_access','late_fee')) other_sen, b.installment, b.cover_from, b.cover_to
     from bills b join units x on x.id = b.unit_id left join visits v on v.id = b.visit_id left join tickets k on k.id = coalesce(b.ticket_id, v.ticket_id)
     where b.owner_id = ${owner} and b.status <> 'void' and b.issue_date >= ${m} and b.issue_date < ${m}::date + interval '1 month' order by b.issue_date, b.no`;
+  const paid = await t`select p.receipt_no, p.amount_sen, b.paid_on, b.no bill_no, b.kind, x.name unit_name from payments p join bills b on b.id = p.bill_id join units x on x.id = b.unit_id
+    where b.owner_id = ${owner} and p.status = 'approved' and b.paid_on >= ${m} and b.paid_on < ${m}::date + interval '1 month' order by b.paid_on, p.receipt_no`;
+  const [{ owing }] = await t`select coalesce(sum(total_sen), 0)::int owing from bills where owner_id = ${owner} and status in ('awaiting_payment','payment_review')`;
   const rep = bl.filter(b => b.kind !== 'membership');
   const s = (xs: any[], k: string) => xs.reduce((a, x) => a + x[k], 0);
   return c.json({ owner: o, month: m.slice(0, 7), submitted: tk.filter(x => x.submitted_in).length, completed: tk.filter(x => x.completed_in).length,
     repair_total_sen: s(rep, 'total_sen'), material_total_sen: s(rep, 'material_sen'), labor_total_sen: s(rep, 'labor_sen'), other_total_sen: s(rep, 'other_sen'),
-    membership_total_sen: s(bl.filter(b => b.kind === 'membership'), 'total_sen'), tickets: tk, bills: bl });
+    membership_total_sen: s(bl.filter(b => b.kind === 'membership'), 'total_sen'), company: await company(t), tickets: tk, bills: bl, payments: paid, paid_total_sen: s(paid, 'amount_sen'), outstanding_sen: owing });
 });

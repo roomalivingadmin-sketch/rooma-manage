@@ -4,18 +4,40 @@ import type { Body, Sql } from './core.ts';
 
 export const units = new Hono();
 
+/** 开某一期的会员账单。一次收清的配套只有第 1 期。 */
+async function issueInstallment(t: Sql, p: any, i: number, by: string | null) {
+  const [unit] = await t`select * from units where id = ${p.unit_id}`;
+  const days: number = await setting(t, 'bill_due_days'), once = p.billing === 'once', amount = once ? p.amount_sen : p.monthly_sen;
+  const [d] = await t`select f, case when ${once} or ${i} >= ${p.months} then ${p.end_date}::date else (${p.start_date}::date + make_interval(months => ${i}::int))::date - 1 end z,
+      case when f >= today() + ${i === 1 ? days : 0}::int then f else today() + ${days}::int end due
+    from (select (${p.start_date}::date + make_interval(months => ${i - 1}::int))::date f) q`;
+  const [b] = await t`insert into bills(owner_id, unit_id, kind, period_id, installment, cover_from, cover_to, due_date, total_sen, created_by)
+    values (${unit.owner_id}, ${unit.id}, 'membership', ${p.id}, ${i}, ${d.f}, ${d.z}, ${d.due}, ${amount}, ${by}) returning *`;
+  await t`insert into bill_items(bill_id, kind, description, qty, unit_sen, amount_sen, calc) values (${b.id}, 'membership', ${`${unit.name} ${d.f} → ${d.z}`}, 1, ${amount}, ${amount},
+    ${t.json({ plan: p.plan_code, start: d.f, end: d.z, installment: i, of: once ? 1 : p.months })})`;
+  return b;
+}
+/** 每月会员账单：下一期开始前几天自动开出。只为第一期已付款、生效中的合约开。作废过的那一期不会再开。 */
+export async function monthlyBills(t: Sql, periodId: string | null = null) {
+  const days: number = await setting(t, 'bill_due_days');
+  const due = await t`select p.*, i from service_periods p, generate_series(2, p.months) i where p.status = 'active' and p.billing = 'monthly' ${periodId ? t`and p.id = ${periodId}` : t``}
+    and (p.start_date + make_interval(months => i - 1))::date - ${days}::int <= today() and (p.start_date + make_interval(months => i - 1))::date <= p.end_date
+    and not exists (select 1 from bills b where b.period_id = p.id and b.kind = 'membership' and b.installment = i) order by p.id, i`;
+  for (const p of due) { const b = await issueInstallment(t, p, p.i, null); await audit(t, null, 'membership_billed', 'bill', b.id, null, { no: b.no, installment: p.i, of: p.months, total_sen: b.total_sen, due_date: b.due_date }); }
+  return due.length;
+}
+
 export async function createPeriod(t: Sql, unit: any, planCode: string, start: string, by: string) {
   const [plan] = await t`select * from plans where code = ${planCode} and active`;
   if (!plan) throw bad('field_invalid', { field: 'plan' });
   if ((await t`select 1 from service_periods where unit_id = ${unit.id} and status = 'pending_payment'`).length) throw conflict('period_unpaid');
   const [ov] = await t`select 1 from service_periods where unit_id = ${unit.id} and status = 'active' and ${start}::date <= end_date`;
   if (ov) throw conflict('period_overlap');
-  const [p] = await t`insert into service_periods(unit_id, kind, plan_code, months, amount_sen, start_date, end_date, status, created_by)
-    values (${unit.id}, 'plan', ${plan.code}, ${plan.months}, ${plan.total_sen}, ${start}, period_end(${start}::date, ${plan.months}), 'pending_payment', ${by}) returning *`;
-  const days = await setting(t, 'bill_due_days');
-  const [b] = await t`insert into bills(owner_id, unit_id, kind, period_id, due_date, total_sen, created_by)
-    values (${unit.owner_id}, ${unit.id}, 'membership', ${p.id}, today() + ${days}::int, ${plan.total_sen}, ${by}) returning *`;
-  await t`insert into bill_items(bill_id, kind, description, qty, unit_sen, amount_sen, calc) values (${b.id}, 'membership', ${`${unit.name} ${p.start_date} → ${p.end_date}`}, ${plan.months}, ${plan.monthly_sen}, ${plan.total_sen}, ${t.json({ plan: plan.code, start: p.start_date, end: p.end_date })})`;
+  // 体验配套：每间单位只可用一次，而且要在其他配套之前
+  if (plan.trial && (await t`select 1 from service_periods where unit_id = ${unit.id} and kind = 'plan' and status <> 'cancelled'`).length) throw conflict('trial_used');
+  const [p] = await t`insert into service_periods(unit_id, kind, plan_code, months, amount_sen, monthly_sen, billing, start_date, end_date, status, created_by)
+    values (${unit.id}, 'plan', ${plan.code}, ${plan.months}, ${plan.total_sen}, ${plan.monthly_sen}, ${plan.billing}, ${start}, period_end(${start}::date, ${plan.months}), 'pending_payment', ${by}) returning *`;
+  const b = await issueInstallment(t, p, 1, by);
   return { period: p, bill: b };
 }
 
@@ -37,7 +59,7 @@ export async function myUnit(t: Sql, c: any, id: string, lock = false) {
   return x;
 }
 
-units.get('/plans', async c => c.json(await db()`select * from plans order by months desc`));
+units.get('/plans', async c => c.json(await db()`select * from plans where active order by trial desc, months desc`));
 units.use('/units/*', need('admin', 'owner')); units.use('/units', need('admin', 'owner'));
 
 units.get('/units', async c => {
@@ -47,9 +69,12 @@ units.get('/units', async c => {
       (select json_agg(json_build_object('id', k.id, 'name', k.name, 'phone', k.phone, 'relation', k.relation) order by k.name) from unit_contacts k where k.unit_id = x.id) contacts,
       (select json_agg(json_build_object('id', p.id, 'kind', p.kind, 'plan_code', p.plan_code, 'months', p.months, 'amount_sen', p.amount_sen, 'start_date', p.start_date, 'end_date', p.end_date,
           'status', p.status, 'terminated_on', p.terminated_on, 'note', p.note,
-          'bill', (select json_build_object('id', b.id, 'no', b.no, 'status', b.status) from bills b where b.period_id = p.id order by b.created_at desc limit 1)) order by p.start_date desc, p.created_at desc)
+          'billing', p.billing, 'monthly_sen', p.monthly_sen,
+          'bills', (select coalesce(json_agg(json_build_object('id', b.id, 'no', b.no, 'status', b.status, 'installment', b.installment, 'cover_from', b.cover_from, 'cover_to', b.cover_to, 'due_date', b.due_date,
+            'total_sen', b.total_sen, 'overdue', b.status = 'awaiting_payment' and b.due_date < today()) order by b.installment, b.created_at), '[]') from bills b where b.period_id = p.id)) order by p.start_date desc, p.created_at desc)
         from service_periods p where p.unit_id = x.id) periods,
-      exists(select 1 from service_periods p where p.unit_id = x.id and p.status = 'active' and today() between p.start_date and p.end_date) in_service
+      exists(select 1 from service_periods p where p.unit_id = x.id and p.status = 'active' and today() between p.start_date and p.end_date) in_service,
+      exists(select 1 from bills b where b.unit_id = x.id and b.kind = 'membership' and b.status = 'awaiting_payment' and b.due_date < today()) fee_overdue
     from units x join users o on o.id = x.owner_id ${u.role === 'owner' ? db()`where x.owner_id = ${u.id}` : db()``} order by x.created_at`);
 });
 
@@ -132,13 +157,14 @@ units.patch('/units/:id/periods/:pid', need('admin'), async c => {
 
 // ───────── 配套和维修价目（管理员） ─────────
 units.patch('/plans/:code', need('admin'), async c => {
-  const b = await body(c), code = c.req.param('code') ?? '', m = int(b, 'monthly_sen', 1), reason = str(b, 'reason');
+  const b = await body(c), code = c.req.param('code') ?? '', m = int(b, 'price_sen', 1), reason = str(b, 'reason');
   await tx(async t => {
     const [p] = await t`select * from plans where code = ${code} for update`;
     if (!p) throw notFound();
-    await t`update plans set monthly_sen = ${m}, total_sen = ${m} * months where code = ${code}`;
-    await t`insert into price_history(kind, ref, old_sen, new_sen, reason, changed_by) values ('plan', ${code}, ${p.monthly_sen}, ${m}, ${reason}, ${me(c).id})`;
-    await audit(t, c, 'plan_price_changed', 'plan', code, { monthly_sen: p.monthly_sen }, { monthly_sen: m }, reason);
+    const once = p.billing === 'once', old = once ? p.total_sen : p.monthly_sen;
+    once ? await t`update plans set total_sen = ${m} where code = ${code}` : await t`update plans set monthly_sen = ${m}, total_sen = ${m} * months where code = ${code}`;
+    await t`insert into price_history(kind, ref, old_sen, new_sen, reason, changed_by) values ('plan', ${code}, ${old}, ${m}, ${reason}, ${me(c).id})`;
+    await audit(t, c, 'plan_price_changed', 'plan', code, { price_sen: old, billing: p.billing }, { price_sen: m }, reason);
   });
   return c.json({ ok: true });
 });

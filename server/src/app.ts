@@ -6,6 +6,7 @@ import { units } from './units.ts';
 import { tickets } from './tickets.ts';
 import { daily, money } from './money.ts';
 import { admin } from './admin.ts';
+import { office } from './office.ts';
 import { copyFiles, createBackup, prune } from './backup.ts';
 
 export function makeApp(base = '') {
@@ -48,12 +49,12 @@ export function makeApp(base = '') {
   });
 
   app.route('/', publicAuth);
-  app.get('/public/plans', async c => c.json(await db()`select code, months, monthly_sen, total_sen from plans where active order by months desc`));
+  app.get('/public/plans', async c => c.json(await db()`select code, months, monthly_sen, total_sen, billing, trial from plans where active order by trial desc, months desc`));
 
   const priv = new Hono();
   priv.use('*', authenticate as any);
   priv.use('*', async (_c, next) => { try { await daily(); } catch (e) { console.error('daily job failed', (e as Error).message); } await next(); });
-  for (const r of [account, users, files, units, tickets, money, admin]) priv.route('/', r);
+  for (const r of [account, users, files, units, tickets, money, admin, office]) priv.route('/', r);
   app.route('/', priv);
   return app;
 }

@@ -5,18 +5,20 @@ import { Ctx, Err, L, Load, api, go, onLogout, setLang, setToken, state, theme }
 import type { Lang } from './lib.tsx';
 import { Account, Forgot, Login, Pending, SetPassword } from './auth.tsx';
 import { Home } from './home.tsx';
-import { NewTicket, Pool, TicketList, TicketPage } from './tickets.tsx';
+import { NewTicket, TicketList, TicketPage } from './tickets.tsx';
 import { NewUnit, Rewards, Units } from './units.tsx';
 import { BillList, BillPage, Report } from './bills.tsx';
 import { Dispatch, MyDay } from './dispatch.tsx';
+import { BillDoc } from './docs.tsx';
+import { Bank, NewsPage, Reminders } from './office.tsx';
 import { Audit, Backups, Finance, Prices, Users } from './admin.tsx';
 
 const NAV = (role: string): [string, string][] => role === 'owner' ? [
   ['', L('首页', 'Utama', 'Home')], ['units', L('我的单位', 'Unit saya', 'My units')], ['tickets', L('维修', 'Pembaikan', 'Repairs')], ['bills', L('账单', 'Bil', 'Bills')],
-  ['report', L('每月报告', 'Laporan bulanan', 'Monthly report')], ['rewards', L('介绍奖励', 'Ganjaran rujukan', 'Referral rewards')], ['account', L('我的账户', 'Akaun saya', 'My account')]]
-  : role === 'technician' ? [['', L('首页', 'Utama', 'Home')], ['day', L('行程', 'Jadual', 'Route')], ['pool', L('可接工单', 'Kerja terbuka', 'Open jobs')], ['tickets', L('我的工单', 'Kerja saya', 'My jobs')], ['account', L('我的账户', 'Akaun saya', 'My account')]]
+  ['report', L('每月报告', 'Laporan bulanan', 'Monthly report')], ['news', L('公告', 'Notis', 'Notices')], ['rewards', L('介绍奖励', 'Ganjaran rujukan', 'Referral rewards')], ['account', L('我的账户', 'Akaun saya', 'My account')]]
+  : role === 'technician' ? [['', L('首页', 'Utama', 'Home')], ['day', L('行程', 'Jadual', 'Route')], ['tickets', L('我的工单', 'Kerja saya', 'My jobs')], ['account', L('我的账户', 'Akaun saya', 'My account')]]
   : [['', L('首页', 'Utama', 'Home')], ['tickets', L('工单', 'Kerja', 'Tickets')], ['dispatch', L('派工行程', 'Jadual kerja', 'Dispatch')], ['bills', L('账单', 'Bil', 'Bills')], ['units', L('房屋', 'Unit', 'Units')], ['users', L('账户', 'Akaun', 'Accounts')],
-    ['finance', L('收支', 'Kewangan', 'Finance')], ['report', L('屋主月报', 'Laporan pemilik', 'Owner reports')], ['prices', L('价目和设定', 'Harga & tetapan', 'Prices & settings')], ['rewards', L('介绍奖励', 'Ganjaran', 'Referrals')], ['backups', L('备份还原', 'Sandaran', 'Backups')], ['audit', L('操作纪录', 'Log aktiviti', 'Activity log')], ['account', L('我的账户', 'Akaun saya', 'My account')]];
+    ['reminders', L('到期提醒', 'Peringatan', 'Reminders')], ['news', L('公告', 'Notis', 'Notices')], ['finance', L('收支', 'Kewangan', 'Finance')], ['bank', L('对账', 'Penyata bank', 'Reconcile')], ['report', L('屋主月报', 'Laporan pemilik', 'Owner reports')], ['prices', L('价目和设定', 'Harga & tetapan', 'Prices & settings')], ['rewards', L('介绍奖励', 'Ganjaran', 'Referrals')], ['backups', L('备份还原', 'Sandaran', 'Backups')], ['audit', L('操作纪录', 'Log aktiviti', 'Activity log')], ['account', L('我的账户', 'Akaun saya', 'My account')]];
 
 function App() {
   const [me, setMe] = useState<any>(null), [err, setErr] = useState<any>(null), [hash, setHash] = useState(location.hash), [msg, setMsg] = useState(''), [, tick] = useState(0), [more, setMore] = useState(false);
@@ -40,9 +42,9 @@ function App() {
   const role = me.role, nav = NAV(role), a = role === 'admin', o = role === 'owner', t = role === 'technician';
   const body = !page ? <Home /> : page === 'tickets' ? (id === 'new' && !t ? <NewTicket unit={q.get('unit')} root={q.get('warranty')} /> : id ? <TicketPage id={id} key={id} /> : <TicketList init={q.get('s')} />)
     : page === 'account' ? <Account refresh={() => tick(n => n + 1)} />
-    : page === 'pool' && t ? <Pool /> : page === 'day' && t ? <MyDay /> : page === 'dispatch' && a ? <Dispatch />
+    : page === 'day' && t ? <MyDay /> : page === 'dispatch' && a ? <Dispatch />
     : page === 'units' && !t ? (id === 'new' ? <NewUnit /> : <Units />) : page === 'bills' && !t ? (id ? <BillPage id={id} key={id} /> : <BillList init={q.get('s')} />)
-    : page === 'report' && !t ? <Report /> : page === 'rewards' && !t ? <Rewards /> : page === 'users' && a ? <Users /> : page === 'finance' && a ? <Finance /> : page === 'prices' && a ? <Prices /> : page === 'backups' && a ? <Backups /> : page === 'audit' && a ? <Audit /> : <Home />;
+    : page === 'doc' && !t && id ? <BillDoc id={id} pay={sub || null} key={hash} /> : page === 'news' && !t ? <NewsPage /> : page === 'reminders' && a ? <Reminders /> : page === 'bank' && a ? <Bank /> : page === 'report' && !t ? <Report /> : page === 'rewards' && !t ? <Rewards /> : page === 'users' && a ? <Users /> : page === 'finance' && a ? <Finance /> : page === 'prices' && a ? <Prices /> : page === 'backups' && a ? <Backups /> : page === 'audit' && a ? <Audit /> : <Home />;
   const tabs = nav.slice(0, nav.length > 5 ? 4 : 5), links = (xs: [string, string][]) => xs.map(([k, n]) => <a key={k} href={'#/' + k} className={(page || '') === k ? 'on' : ''} aria-current={(page || '') === k ? 'page' : undefined}>{n}</a>);
   return <Ctx.Provider value={ctx}><header className="topbar noprint"><a className="logo" href="#/"><img src="./logo.png" alt="ROOMA" /></a><nav className="menu">{links(nav)}</nav>{pick}</header><main key={state.lang}>{body}</main>
     <nav className="tabs">{links(tabs)}{nav.length > 5 && <button className={more || !tabs.some(x => x[0] === (page || '')) ? 'on' : ''} onClick={() => setMore(!more)}>{L('更多', 'Lagi', 'More')}</button>}</nav>

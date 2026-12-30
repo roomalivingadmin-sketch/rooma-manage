@@ -44,6 +44,7 @@ export const errText = (e: any): string => {
     photo_required: L('请先加照片。', 'Sila tambah gambar dahulu.', 'Add a photo first.'), receipt_required: L('请先加转账收据。', 'Sila tambah resit dahulu.', 'Add the receipt first.'),
     file_type: L('只接受 JPG、PNG、WebP 照片；收据也可用 PDF。', 'Hanya JPG, PNG, WebP; resit boleh PDF.', 'Only JPG, PNG, WebP; receipts can be PDF.'), file_too_large: L('档案太大，最多 10 MB。', 'Fail terlalu besar, maksimum 10 MB.', 'File too large, 10 MB maximum.'),
     start_in_past: L('开始日期不能早过今天。', 'Tarikh mula tidak boleh sebelum hari ini.', 'Start date cannot be before today.'),
+    trial_used: L('体验配套每间单位只可以用一次，请选其他配套。', 'Pelan percubaan sekali sahaja bagi setiap unit.', 'The trial can be used once per unit. Choose another plan.'), claim_off: L('师傅自行接单还没有开通。', 'Ambil kerja sendiri belum dibuka.', 'Taking jobs yourself is not available yet.'),
     period_unpaid: L('这个单位还有未付款的配套账单，请先处理。', 'Unit ini ada bil pelan belum dibayar.', 'This unit has an unpaid plan bill. Settle it first.'), period_overlap: L('日期和现有服务期重叠。', 'Tarikh bertindih dengan tempoh sedia ada.', 'Dates overlap the current service period.'),
     no_active_period: L('这个单位没有生效中的服务期。', 'Unit ini tiada tempoh perkhidmatan aktif.', 'This unit has no active service period.'), reward_used: L('这个奖励已用过或已失效。', 'Ganjaran ini telah digunakan atau dibatalkan.', 'This reward was used or cancelled.'),
     wrong_status: L('状态已改变，请刷新后再试。', 'Status telah berubah. Muat semula.', 'The status has changed. Refresh and try again.'), already_taken: L('这张工单已被接手或已改变。', 'Kerja ini telah diambil.', 'This job was already taken.'),
@@ -84,7 +85,7 @@ export const parsePlace = (s: string): { lat: number; lng: number } | null => {
   const m = /!3d(-?\d+\.\d+)!4d(-?\d+\.\d+)/.exec(s) ?? /@(-?\d+\.\d+),(-?\d+\.\d+)/.exec(s) ?? /[?&](?:q|query|destination)=(-?\d+\.\d+)(?:,|%2C)(-?\d+\.\d+)/i.exec(s) ?? /^\s*(-?\d+\.\d+)\s*,\s*(-?\d+\.\d+)\s*$/.exec(s);
   return m && Math.abs(+m[1]) <= 90 && Math.abs(+m[2]) <= 180 ? { lat: +m[1], lng: +m[2] } : null;
 };
-export const planName = (c: string | null | undefined) => ({ M12: L('一年', 'Setahun', '1 year'), M6: L('六个月', '6 bulan', '6 months'), M3: L('三个月', '3 bulan', '3 months'), M1: L('一个月', '1 bulan', '1 month') } as any)[c ?? ''] ?? '';
+export const planName = (c: string | null | undefined) => ({ M12: L('12 个月', '12 bulan', '12 months'), M6: L('6 个月', '6 bulan', '6 months'), T3: L('体验 3 个月', 'Percubaan 3 bulan', '3-month trial'), M3: L('3 个月', '3 bulan', '3 months'), M1: L('1 个月', '1 bulan', '1 month') } as any)[c ?? ''] ?? '';
 export const itemName = (i: any) => (state.lang === 'ms' ? i.name_ms : state.lang === 'en' ? i.name_en : i.name_zh) || i.name || i.name_zh;
 
 const TS: Record<string, [string, string, string, string]> = {
@@ -150,7 +151,7 @@ async function shrink(f: File): Promise<Blob> {
 }
 export function Upload({ kind, ids, set, label, pdf }: { kind: string; ids: string[]; set: (f: (x: string[]) => string[]) => void; label: string; pdf?: boolean }) {
   const [busy, setBusy] = useState(0), [err, setErr] = useState('');
-  const max = kind === 'receipt' ? 3 : 10;
+  const max = kind === 'receipt' ? 3 : kind === 'announcement' ? 5 : 10;
   return <div style={{ marginBottom: '.8rem' }}><div className="b" style={{ fontSize: '.95rem' }}>{label}</div>
     <div className="photos">{ids.map(i => <span className="ph" key={i}><Photo id={i} /><button type="button" className="x" aria-label={L('移除', 'Buang', 'Remove')} onClick={() => set(x => x.filter(y => y !== i))}>×</button></span>)}{busy > 0 && <span className="ph">{L('上传中…', 'Memuat naik…', 'Uploading…')}</span>}</div>
     <label className="btn sm pick" aria-disabled={busy > 0 || ids.length >= max}>{kind === 'receipt' ? L('选收据', 'Pilih resit', 'Choose receipt') : L('拍照或选照片', 'Ambil / pilih gambar', 'Take or choose photos')}<input type="file" multiple disabled={busy > 0 || ids.length >= max} accept={'image/*' + (pdf ? ',application/pdf' : '')} onChange={async e => {

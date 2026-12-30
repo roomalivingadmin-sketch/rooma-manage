@@ -19,11 +19,15 @@ admin.get('/dashboard', async c => {
       (select count(*)::int from referral_rewards where referrer_id = ${u.id} and status = 'available') rewards`;
     const open = await t`select t.id, t.no, t.status, t.returned_to, t.location, t.scheduled_date, x.name unit_name from tickets t join units x on x.id = t.unit_id where t.owner_id = ${u.id} and t.status not in ('paid','cancelled') and not (t.status = 'completed' and t.is_warranty) order by t.created_at desc limit 20`;
     const expiring = await t`select x.id, x.name, max(p.end_date) end_date from units x join service_periods p on p.unit_id = x.id and p.status = 'active' where x.owner_id = ${u.id} group by x.id having max(p.end_date) <= today() + 30`;
-    return c.json({ ...n, open, expiring, company_phone: await setting(t, 'company_phone') });
+    const news = await t`select a.id, a.title, a.body, a.title_en, a.body_en, a.created_at, (select coalesce(json_agg(f.id), '[]') from files f where f.announcement_id = a.id) photos from announcements a
+      where a.active and (a.expires_on is null or a.expires_on >= today()) and not exists (select 1 from announcement_reads r where r.announcement_id = a.id and r.user_id = ${u.id}) order by a.created_at desc limit 5`;
+    return c.json({ ...n, open, expiring, news, company_phone: await setting(t, 'company_phone') });
   }
   if (u.role === 'technician') {
-    const jobs = await t`select t.id, t.no, t.status, t.returned_to, t.location, t.scheduled_date, x.name unit_name, x.area, t.scheduled_date = today() is_today from tickets t join units x on x.id = t.unit_id
-      where t.technician_id = ${u.id} and (t.status in ('scheduled','in_progress') or (t.status = 'returned' and t.returned_to = 'technician')) order by t.scheduled_date, t.no limit 50`;
+    const jobs = await t`select t.id, t.no, t.status, t.returned_to, t.location, t.description, t.prep_note, t.is_warranty, t.scheduled_date, x.name unit_name, x.area, x.address, t.scheduled_date - today() days,
+        (select coalesce(json_agg(f.id order by f.created_at), '[]') from files f where f.ticket_id = t.id and f.kind = 'issue') photos,
+        coalesce((select p.position from itinerary_stops p join itineraries i on i.id = p.itinerary_id where p.ticket_id = t.id and i.date = t.scheduled_date and i.technician_id = t.technician_id), 99) position from tickets t join units x on x.id = t.unit_id
+      where t.technician_id = ${u.id} and (t.status in ('scheduled','in_progress') or (t.status = 'returned' and t.returned_to = 'technician')) order by t.scheduled_date, position, t.no limit 50`;
     return c.json({ jobs });
   }
   const [n] = await t`select
@@ -41,6 +45,7 @@ admin.get('/dashboard', async c => {
     (select count(*)::int from bills where status = 'payment_review') receipts,
     (select count(*)::int from bills where status = 'awaiting_payment' and due_date < today()) overdue,
     (select count(*)::int from payouts where status = 'pending') payouts,
+    (select count(*)::int from (select 1 from service_periods where status = 'active' group by unit_id having max(end_date) between today() and today() + 30) q) expiring,
     (select coalesce(sum(case direction when 'in' then amount_sen else -amount_sen end), 0)::float8 from ledger_entries) balance_sen,
     (select max(created_at) from backups where kind <> 'import') last_backup,
     (select count(*)::int from price_items where active) price_items`;
@@ -49,8 +54,8 @@ admin.get('/dashboard', async c => {
 });
 
 // ───────── 设定 ─────────
-const NUM = ['material_threshold_sen', 'no_access_sen', 'late_fee_sen', 'warranty_months', 'warranty_free_visits', 'bill_due_days'], TXT = ['bank_details', 'company_phone'];
-admin.get('/settings', need('admin'), async c => c.json(Object.fromEntries((await db()`select key, value from settings where key <> 'labor_split'`).map(r => [r.key, r.value]))));
+const NUM = ['material_threshold_sen', 'no_access_sen', 'late_fee_sen', 'warranty_months', 'warranty_free_visits', 'bill_due_days'], TXT = ['bank_details', 'company_name', 'company_reg_no', 'company_address', 'company_email', 'company_phone'];
+admin.get('/settings', need('admin'), async c => c.json(Object.fromEntries((await db()`select key, value from settings where key not in ('labor_split','bank_opening','technician_claim')`).map(r => [r.key, r.value]))));
 admin.patch('/settings', need('admin'), async c => {
   const b = await body(c), reason = str(b, 'reason');
   await tx(async t => {
@@ -84,7 +89,7 @@ admin.post('/backups/verify-files', async c => { const b = await body(c); if (b.
 const one = async (id: string) => { const [b] = await db()`select * from backups where id = ${id}`; if (!b) throw notFound(); return b; };
 admin.post('/backups/:id/verify', async c => {
   const b = await one(pid(c)), j = await parseBackup(await readBackup(b));
-  if (TABLES.some(t => j.tables[t].length !== b.counts[t])) throw conflict('backup_damaged');
+  if (TABLES.some(t => j.tables[t].length !== (b.counts[t] ?? 0))) throw conflict('backup_damaged');
   await db()`update backups set verified_at = now() where id = ${b.id}`;
   return c.json({ ok: true });
 });

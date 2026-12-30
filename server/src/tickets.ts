@@ -57,7 +57,7 @@ tickets.get('/tickets', async c => {
   const u = me(c), s = db();
   const scope = u.role === 'owner' ? s`t.owner_id = ${u.id}` : u.role === 'technician' ? s`(t.technician_id = ${u.id})` : s`true`;
   return c.json(await s`select t.id, t.no, t.status, t.returned_to, t.location, t.description, t.scheduled_date, t.created_at, t.completed_at, t.is_warranty,
-      t.technician_id, t.claimed_by is not null claimed, x.name unit_name, x.area, x.address, x.lat, x.lng, h.name technician_name
+      t.technician_id, t.claimed_by is not null claimed, ${u.role === 'owner' ? s`` : s`t.prep_note,`} x.name unit_name, x.area, x.address, x.lat, x.lng, h.name technician_name
       ${u.role === 'admin' ? s`, o.name owner_name` : s``},
       (select count(*)::int from approvals a where a.ticket_id = t.id and a.status = 'pending') pending_approvals
     from tickets t join units x on x.id = t.unit_id join users o on o.id = t.owner_id left join users h on h.id = t.technician_id
@@ -67,6 +67,7 @@ tickets.get('/tickets', async c => {
 /** 附近可接手的工单：最多 10 张，只有地区和问题，没有地址、电话、门锁资料 */
 tickets.get('/tickets/pool', need('technician'), async c => {
   const u = me(c);
+  if (!(await setting(db(), 'technician_claim'))) throw forbidden('claim_off');   // 师傅自行接单：以后才开通
   return c.json(await db()`with mine as (select distinct x.area from tickets t join units x on x.id = t.unit_id where t.technician_id = ${u.id} and t.status in ('scheduled','in_progress'))
     select t.id, t.no, t.location, t.description, t.created_at, t.is_warranty, x.area, x.postcode, x.area in (select area from mine) nearby
     from tickets t join units x on x.id = t.unit_id where t.status = 'to_schedule'
@@ -87,7 +88,7 @@ tickets.get('/tickets/:id', async c => {
     delete o.owner_name; delete o.owner_phone; delete o.owner_id; delete o.in_service;
     if (!techCanEnter(x)) { delete o.contact_name; delete o.contact_phone; o.has_access = false; }
   }
-  if (u.role === 'owner') delete o.technician_phone;
+  if (u.role === 'owner') { delete o.technician_phone; delete o.prep_note; }
   o.can_view_access = o.has_access && (u.role === 'admin' || u.role === 'technician');
   o.items = k.items; o.labor_sen = k.labor; o.material_sen = k.material; o.consent_ok = k.consentOk;
   o.approvals = await t`select a.*, d.name decided_by_name from approvals a left join users d on d.id = a.decided_by where a.ticket_id = ${id} order by a.requested_at desc`;
@@ -212,7 +213,7 @@ tickets.get('/itineraries', need('admin', 'technician'), async c => {
   const tech = u.role === 'technician' ? u.id : c.req.query('technician_id');
   if (tech && !isUuid(tech)) throw bad('field_invalid', { field: 'technician_id' });
   return c.json(await s`select i.*, h.name technician_name, k.name updated_by_name,
-      coalesce((select json_agg(json_build_object('ticket_id', t.id, 'no', t.no, 'status', t.status, 'location', t.location, 'description', t.description, 'unit_name', x.name, 'area', x.area,
+      coalesce((select json_agg(json_build_object('ticket_id', t.id, 'no', t.no, 'status', t.status, 'location', t.location, 'description', t.description, 'prep_note', t.prep_note, 'unit_name', x.name, 'area', x.area,
           'address', x.address, 'lat', x.lat, 'lng', x.lng, 'current', t.technician_id = i.technician_id and t.scheduled_date = i.date) order by p.position)
         from itinerary_stops p join tickets t on t.id = p.ticket_id join units x on x.id = t.unit_id
         where p.itinerary_id = i.id ${u.role === 'technician' ? s`and t.technician_id = ${u.id}` : s``}), '[]') stops
@@ -222,7 +223,7 @@ tickets.get('/itineraries', need('admin', 'technician'), async c => {
 
 /** 保存某天某师傅的整条行程（工单和次序） */
 tickets.put('/itineraries', need('admin'), async c => {
-  const b = await body(c), day = date(b, 'date'), tech = uuid(b, 'technician_id'), ids = uuids(b, 'ticket_ids', 30);
+  const b = await body(c), day = date(b, 'date'), tech = uuid(b, 'technician_id'), ids = uuids(b, 'ticket_ids', 30), prep = b.prep && typeof b.prep === 'object' ? b.prep : {};
   await tx(async t => {
     if (!(await t`select 1 from users where id = ${tech} and role = 'technician' and status = 'active'`).length) throw bad('field_invalid', { field: 'technician_id' });
     const it = await getItinerary(t, day, tech, me(c).id);
@@ -250,6 +251,7 @@ tickets.put('/itineraries', need('admin'), async c => {
         await setStatus(t, c, x, 'to_schedule', { technician_id: null, scheduled_date: null, claimed_by: null, claimed_at: null });
       } else history.push(o.ticket_id);
     }
+    for (const id of ids) if (typeof prep[id] === 'string') await t`update tickets set prep_note = ${str(prep, id, { opt: true, max: 500 })} where id = ${id}`;
     await t`delete from itinerary_stops where itinerary_id = ${it.id}`;
     for (const [i, id] of [...ids, ...history].entries()) await t`insert into itinerary_stops values (${it.id}, ${id}, ${i + 1})`;
     await t`update itineraries set updated_by = ${me(c).id}, updated_at = now() where id = ${it.id}`;
@@ -314,6 +316,7 @@ tickets.post('/itineraries/suggest', need('admin'), async c => {
 // ───────── 师傅 ─────────
 tickets.post('/tickets/:id/claim', need('technician'), async c => {
   const id = pid(c), u = me(c);
+  if (!(await setting(db(), 'technician_claim'))) throw forbidden('claim_off');
   await tx(async t => {
     const [x] = await t`select * from tickets where id = ${id} for update`;
     if (!x) throw notFound();
