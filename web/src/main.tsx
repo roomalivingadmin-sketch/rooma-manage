@@ -20,6 +20,9 @@ const NAV = (role: string): [string, string][] => role === 'owner' ? [
   : [['', L('首页', 'Utama', 'Home')], ['tickets', L('工单', 'Kerja', 'Tickets')], ['dispatch', L('派工行程', 'Jadual kerja', 'Dispatch')], ['bills', L('账单', 'Bil', 'Bills')], ['units', L('房屋', 'Unit', 'Units')], ['users', L('账户', 'Akaun', 'Accounts')],
     ['reminders', L('到期提醒', 'Peringatan', 'Reminders')], ['news', L('公告', 'Notis', 'Notices')], ['finance', L('收支', 'Kewangan', 'Finance')], ['bank', L('对账', 'Penyata bank', 'Reconcile')], ['report', L('屋主月报', 'Laporan pemilik', 'Owner reports')], ['prices', L('价目和设定', 'Harga & tetapan', 'Prices & settings')], ['rewards', L('介绍奖励', 'Ganjaran', 'Referrals')], ['backups', L('备份还原', 'Sandaran', 'Backups')], ['audit', L('操作纪录', 'Log aktiviti', 'Activity log')], ['account', L('我的账户', 'Akaun saya', 'My account')]];
 
+// 电脑左边菜单的分组（手机按「更多」从左边滑出同一份）
+const GROUPS = (): [string, string[]][] => [[L('日常', 'Harian', 'Daily'), ['', 'tickets', 'dispatch', 'reminders', 'news']], [L('账目', 'Akaun', 'Money'), ['bills', 'finance', 'bank', 'report']], [L('资料', 'Data', 'Records'), ['units', 'users', 'prices', 'rewards']], [L('系统', 'Sistem', 'System'), ['backups', 'audit', 'account']]];
+
 function App() {
   const [me, setMe] = useState<any>(null), [err, setErr] = useState<any>(null), [hash, setHash] = useState(location.hash), [msg, setMsg] = useState(''), [, tick] = useState(0), [more, setMore] = useState(false);
   const reload = useCallback(() => { if (!state.token) { setMe(false); return; } setErr(null); api('GET', '/me').then(setMe, (e: Err) => (state.token ? setErr(e) : setMe(false))); }, []);
@@ -46,9 +49,10 @@ function App() {
     : page === 'units' && !t ? (id === 'new' ? <NewUnit /> : <Units />) : page === 'bills' && !t ? (id ? <BillPage id={id} key={id} /> : <BillList init={q.get('s')} />)
     : page === 'doc' && !t && id ? <BillDoc id={id} pay={sub || null} key={hash} /> : page === 'news' && !t ? <NewsPage /> : page === 'reminders' && a ? <Reminders /> : page === 'bank' && a ? <Bank /> : page === 'report' && !t ? <Report /> : page === 'rewards' && !t ? <Rewards /> : page === 'users' && a ? <Users /> : page === 'finance' && a ? <Finance /> : page === 'prices' && a ? <Prices /> : page === 'backups' && a ? <Backups /> : page === 'audit' && a ? <Audit /> : <Home />;
   const tabs = nav.slice(0, nav.length > 5 ? 4 : 5), links = (xs: [string, string][]) => xs.map(([k, n]) => <a key={k} href={'#/' + k} className={(page || '') === k ? 'on' : ''} aria-current={(page || '') === k ? 'page' : undefined}>{n}</a>);
-  return <Ctx.Provider value={ctx}><header className="topbar noprint"><a className="logo" href="#/"><img src="./logo.png" alt="ROOMA" /></a><nav className="menu">{links(nav)}</nav>{pick}</header><main key={state.lang}>{body}</main>
+  const side = a ? GROUPS().map(([g, ks]) => <div key={g}><small>{g}</small>{links(ks.map(k => nav.find(x => x[0] === k)!))}</div>) : links(nav);
+  return <Ctx.Provider value={ctx}><div className="shell"><header className="topbar noprint"><a className="logo" href="#/"><img src="./logo.png" alt="ROOMA" /></a><nav className="menu">{side}</nav>{pick}</header><main key={state.lang}>{body}</main></div>
     <nav className="tabs">{links(tabs)}{nav.length > 5 && <button className={more || !tabs.some(x => x[0] === (page || '')) ? 'on' : ''} onClick={() => setMore(!more)}>{L('更多', 'Lagi', 'More')}</button>}</nav>
-    {more && <div className="sheet card" style={{ position: 'fixed', inset: 'auto .6rem calc(72px + env(safe-area-inset-bottom))', zIndex: 19, boxShadow: '0 0 0 100vmax #0007', maxHeight: '70dvh', overflow: 'auto' }}>{links(nav.slice(4))}</div>}
+    {more && <div className="shade" onClick={() => setMore(false)}><nav className="drawer" onClick={e => e.stopPropagation()}><div className="row sp"><b>{L('全部功能', 'Semua', 'All pages')}</b><button className="btn sm" onClick={() => setMore(false)}>{L('关闭', 'Tutup', 'Close')}</button></div>{side}</nav></div>}
     {msg && <div className="toast" role="status">{msg}</div>}</Ctx.Provider>;
 }
 setLang(state.lang); document.documentElement.dataset.theme = theme.get();

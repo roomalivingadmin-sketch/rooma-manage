@@ -144,6 +144,8 @@ try {
     const a = await run(), b = await run(); if (!/失败 0/.test(a) || !/新下载 0/.test(b)) throw new Error(a + b); ok('备份和照片下载到电脑，逐个校验'); }
   // 手机版管理员 + 深色 + 三语
   await A.setViewportSize({ width: 390, height: 844 }); for (const h of ['', 'tickets', 'dispatch', 'bills', 'units', 'users', 'finance', 'reminders', 'news', 'bank', 'report', 'prices', 'rewards', 'backups', 'audit', 'account', 'tickets/' + t1]) { await nav(A, h); await A.locator('main h1').waitFor(); await shot(A, 'm-admin-' + (h.split('/').join('-').slice(0, 14) || 'home')); }
+  await btn(A, '更多').click(); await A.locator('.drawer').getByRole('link', { name: '对账' }).waitFor(); await A.screenshot({ path: `${OUT}/m-drawer.png` }); await A.locator('.drawer').getByRole('link', { name: '对账' }).click(); await A.getByRole('heading', { name: '对账' }).waitFor(); if (await A.locator('.drawer').count()) throw new Error('选单没有收起');
+  await A.setViewportSize({ width: 760, height: 900 }); for (const h of ['', 'dispatch', 'bank', 'report']) { await nav(A, h); await A.locator('main h1').waitFor(); await shot(A, 'mid-' + (h || 'home')); }
   await A.setViewportSize({ width: 1366, height: 850 }); await nav(A, 'account'); await btn(A, '改用暗色').click(); await btn(A, 'EN').click(); await A.getByRole('heading', { name: 'My account' }).waitFor(); await A.reload(); await A.getByRole('heading', { name: 'My account' }).waitFor(); await nav(A, 'tickets/' + t1); await A.locator('.photos img').first().waitFor(); await shot(A, 'dark-ticket');
   ok('10 屋主、师傅（手机尺寸）和管理员（桌面、手机尺寸）完整流程');
 } catch (e: any) { errors.push('流程中断：' + e.message); for (const [i, c] of browser.contexts().entries()) for (const p of c.pages()) await p.screenshot({ path: `${OUT}/fail-${i}.png`, fullPage: true }).catch(() => {}); }
