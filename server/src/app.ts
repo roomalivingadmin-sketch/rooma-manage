@@ -1,0 +1,59 @@
+import { Hono } from 'hono';
+import { ApiError, DEFAULT_ORIGINS, db, env, secret, sha256 } from './core.ts';
+import { account, authenticate, publicAuth, users } from './auth.ts';
+import { files } from './files.ts';
+import { units } from './units.ts';
+import { tickets } from './tickets.ts';
+import { daily, money } from './money.ts';
+import { admin } from './admin.ts';
+import { copyFiles, createBackup, prune } from './backup.ts';
+
+export function makeApp(base = '') {
+  const app = base ? new Hono().basePath(base) : new Hono();
+  const allowed = () => (env('ALLOWED_ORIGINS') ?? DEFAULT_ORIGINS).split(',').map(s => s.trim()).filter(Boolean);
+
+  app.use('*', async (c, next) => {
+    const o = c.req.header('origin') ?? '';
+    const h: Record<string, string> = { vary: 'Origin', 'x-content-type-options': 'nosniff', 'referrer-policy': 'no-referrer' };
+    if (allowed().includes(o)) h['access-control-allow-origin'] = o;
+    if (c.req.method === 'OPTIONS') return c.body(null, 204, { ...h, 'access-control-allow-methods': 'GET,POST,PUT,PATCH,DELETE', 'access-control-allow-headers': 'authorization,content-type', 'access-control-max-age': '3600' });
+    await next();
+    for (const [k, v] of Object.entries(h)) c.res.headers.set(k, v);
+    if (!c.res.headers.has('cache-control')) c.res.headers.set('cache-control', 'no-store');
+  });
+
+  app.onError((e, c) => {
+    if (e instanceof ApiError) return c.json({ error: e.code, ...(e.info ?? {}) }, e.status as any);
+    const pg = e as any;
+    if (pg.code === '23505') return c.json({ error: 'duplicate' }, 409);
+    console.error(c.req.method, c.req.path, pg.code ?? '', e.message);   // 不把請求內容寫進伺服器紀錄
+    return c.json({ error: 'server_error' }, 500);
+  });
+  app.notFound(c => c.json({ error: 'not_found' }, 404));
+
+  app.get('/health', async c => { await db()`select 1`; return c.json({ ok: true }); });
+
+  // 排程：每日工作 + 自動備份。用 CRON_SECRET 驗證。
+  app.post('/cron', async c => {
+    const want = await secret('CRON_SECRET');
+    if (want.length < 32 || await sha256(c.req.header('x-cron-secret') ?? '') !== await sha256(want)) throw new ApiError(403, 'forbidden');
+    await daily();
+    const day = await db()`insert into job_runs(job, day) values ('backup', today()) on conflict do nothing returning day`;
+    let backup: string | null = null, pruned = 0;
+    if (day.length) {
+      try { backup = (await createBackup('auto', null)).id; pruned = await prune(); }
+      catch (e) { await db()`delete from job_runs where job = 'backup' and day = today()`; throw e; }   // 失敗：下一次排程會重試
+    }
+    return c.json({ backup, pruned, files: await copyFiles(25) });
+  });
+
+  app.route('/', publicAuth);
+  app.get('/public/plans', async c => c.json(await db()`select code, months, monthly_sen, total_sen from plans where active order by months desc`));
+
+  const priv = new Hono();
+  priv.use('*', authenticate as any);
+  priv.use('*', async (_c, next) => { try { await daily(); } catch (e) { console.error('daily job failed', (e as Error).message); } await next(); });
+  for (const r of [account, users, files, units, tickets, money, admin]) priv.route('/', r);
+  app.route('/', priv);
+  return app;
+}

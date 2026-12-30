@@ -1,0 +1,107 @@
+import { Hono } from 'hono';
+import { audit, bad, body, conflict, db, env, hit, int, mark, me, need, notFound, pid, setting, sha256, str, tx, checkPassword, ApiError, isUuid } from './core.ts';
+import { TABLES, copyFiles, createBackup, parseBackup, readBackup, restore, verifyFiles } from './backup.ts';
+import { backupStore, secondStore } from './storage.ts';
+import { emailReady } from './mail.ts';
+
+export const admin = new Hono();
+
+// ───────── 首頁：每個角色的待處理事項 ─────────
+admin.get('/dashboard', async c => {
+  const u = me(c), t = db();
+  if (u.role === 'owner') {
+    const [n] = await t`select
+      (select count(*)::int from approvals a join tickets k on k.id = a.ticket_id where k.owner_id = ${u.id} and a.status = 'pending') approvals,
+      (select count(*)::int from tickets where owner_id = ${u.id} and status = 'returned' and returned_to = 'owner') returned,
+      (select count(*)::int from tickets where owner_id = ${u.id} and replacement_advised is not null and replacement_response is null) replacements,
+      (select count(*)::int from bills where owner_id = ${u.id} and status = 'awaiting_payment') unpaid,
+      (select coalesce(sum(total_sen), 0)::int from bills where owner_id = ${u.id} and status = 'awaiting_payment') unpaid_sen,
+      (select count(*)::int from referral_rewards where referrer_id = ${u.id} and status = 'available') rewards`;
+    const open = await t`select t.id, t.no, t.status, t.returned_to, t.location, t.scheduled_date, x.name unit_name from tickets t join units x on x.id = t.unit_id where t.owner_id = ${u.id} and t.status not in ('paid','cancelled') and not (t.status = 'completed' and t.is_warranty) order by t.created_at desc limit 20`;
+    const expiring = await t`select x.id, x.name, max(p.end_date) end_date from units x join service_periods p on p.unit_id = x.id and p.status = 'active' where x.owner_id = ${u.id} group by x.id having max(p.end_date) <= today() + 30`;
+    return c.json({ ...n, open, expiring, company_phone: await setting(t, 'company_phone') });
+  }
+  if (u.role === 'technician') {
+    const jobs = await t`select t.id, t.no, t.status, t.returned_to, t.location, t.scheduled_date, x.name unit_name, x.area, t.scheduled_date = today() is_today from tickets t join units x on x.id = t.unit_id
+      where t.technician_id = ${u.id} and (t.status in ('scheduled','in_progress') or (t.status = 'returned' and t.returned_to = 'technician')) order by t.scheduled_date, t.no limit 50`;
+    return c.json({ jobs });
+  }
+  const [n] = await t`select
+    (select count(*)::int from users where status = 'pending') pending_users,
+    (select count(*)::int from tickets where status = 'new') new_tickets,
+    (select count(*)::int from tickets where status = 'to_schedule') to_schedule,
+    (select count(*)::int from tickets where status = 'pending_review') to_verify,
+    (select count(*)::int from tickets t where t.status = 'completed' and (not t.is_warranty or exists (select 1 from approvals a where a.ticket_id = t.id and a.kind = 'special_quote' and a.status = 'approved'))) to_bill,
+    (select count(*)::int from visits v where v.kind = 'no_access' and v.status = 'approved' and not exists (select 1 from bills b where b.visit_id = v.id)) no_access_to_bill,
+    (select count(*)::int from bills where status = 'payment_review') receipts,
+    (select count(*)::int from bills where status = 'awaiting_payment' and due_date < today()) overdue,
+    (select count(*)::int from payouts where status = 'pending') payouts,
+    (select coalesce(sum(case direction when 'in' then amount_sen else -amount_sen end), 0)::float8 from ledger_entries) balance_sen,
+    (select max(created_at) from backups where kind <> 'import') last_backup,
+    (select count(*)::int from price_items where active) price_items`;
+  return c.json({ ...n, backup_stale: !n.last_backup || Date.now() - n.last_backup.getTime() > 26 * 3600e3,
+    email_ready: emailReady(), second_location: !!secondStore(), split_set: !!(await setting(t, 'labor_split')), bank_set: !!(await setting(t, 'bank_details')) });
+});
+
+// ───────── 設定 ─────────
+const NUM = ['material_threshold_sen', 'no_access_sen', 'late_fee_sen', 'warranty_months', 'warranty_free_visits', 'bill_due_days'], TXT = ['bank_details', 'company_phone'];
+admin.get('/settings', need('admin'), async c => c.json(Object.fromEntries((await db()`select key, value from settings where key <> 'labor_split'`).map(r => [r.key, r.value]))));
+admin.patch('/settings', need('admin'), async c => {
+  const b = await body(c), reason = str(b, 'reason');
+  await tx(async t => {
+    for (const k of [...NUM, ...TXT]) if (k in b) {
+      const v = NUM.includes(k) ? int(b, k, k === 'material_threshold_sen' ? 0 : 1, k.endsWith('_sen') ? 10_000_000 : 365) : str(b, k, { opt: true, max: 500 });
+      const old = await setting(t, k);
+      if (old === v) continue;
+      await t`update settings set value = ${t.json(v)}, updated_at = now(), updated_by = ${me(c).id} where key = ${k}`;
+      await audit(t, c, 'setting_changed', 'setting', k, { value: old }, { value: v }, reason);
+    }
+  });
+  return c.json({ ok: true });
+});
+
+// ───────── 操作紀錄 ─────────
+admin.get('/audit', need('admin'), async c => {
+  const t = db(), before = Number(c.req.query('before')) || null, q = (c.req.query('q') ?? '').slice(0, 60), like = '%' + q.replace(/[%_\\]/g, '\\$&') + '%';
+  return c.json(await t`select * from audit_logs where true ${before ? t`and id < ${before}` : t``}
+    ${q ? t`and (action ilike ${like} or actor_name ilike ${like} or object_id = ${q} or after::text ilike ${like} or reason ilike ${like})` : t``} order by id desc limit 50`);
+});
+
+// ───────── 備份與還原 ─────────
+admin.use('/backups/*', need('admin')); admin.use('/backups', need('admin'));
+admin.get('/backups', async c => {
+  const [f] = await db()`select count(*)::int total, count(backed_up_at)::int copied, count(secondary_at)::int second_copied from files`;
+  return c.json({ backups: await db()`select b.id, b.kind, b.size, b.sha256, b.counts, b.created_at, b.verified_at, b.secondary_at, b.restored_at, u.name created_by_name from backups b left join users u on u.id = b.created_by order by b.created_at desc limit 100`, files: f, second_location: !!secondStore() });
+});
+admin.post('/backups', async c => { const b = await createBackup('manual', me(c).id); await audit(db(), c, 'backup_created', 'backup', b.id, null, { sha256: b.sha256, size: b.size }); return c.json({ id: b.id }); });
+admin.post('/backups/copy-files', async c => c.json(await copyFiles()));
+admin.post('/backups/verify-files', async c => { const b = await body(c); if (b.after != null && !isUuid(b.after)) throw bad('field_invalid'); return c.json(await verifyFiles(b.after ?? null)); });
+const one = async (id: string) => { const [b] = await db()`select * from backups where id = ${id}`; if (!b) throw notFound(); return b; };
+admin.post('/backups/:id/verify', async c => {
+  const b = await one(pid(c)), j = await parseBackup(await readBackup(b));
+  if (TABLES.some(t => j.tables[t].length !== b.counts[t])) throw conflict('backup_damaged');
+  await db()`update backups set verified_at = now() where id = ${b.id}`;
+  return c.json({ ok: true });
+});
+admin.get('/backups/:id/download', async c => {
+  const b = await one(pid(c)), d = await readBackup(b);
+  await audit(db(), c, 'backup_downloaded', 'backup', b.id);
+  return c.body(d as any, 200, { 'content-type': 'application/gzip', 'cache-control': 'no-store', 'x-sha256': b.sha256 });
+});
+admin.post('/backups/import', async c => {
+  const d = new Uint8Array(await c.req.arrayBuffer());
+  if (!d.length || d.length > 30 * 1024 * 1024) throw bad('file_too_large');
+  const j = await parseBackup(d), key = `db/import-${crypto.randomUUID()}.json.gz`, hash = await sha256(d);
+  await backupStore().put(key, d, 'application/gzip');
+  const counts = Object.fromEntries(Object.entries(j.tables).map(([k, v]: any) => [k, v.length]));
+  const [b] = await db()`insert into backups(kind, key, sha256, size, counts, created_by, verified_at) values ('import', ${key}, ${hash}, ${d.length}, ${db().json(counts)}, ${me(c).id}, now()) returning id`;
+  await audit(db(), c, 'backup_imported', 'backup', b.id, null, { sha256: hash });
+  return c.json({ id: b.id });
+});
+/** 還原會覆蓋所有業務資料：必須重新輸入自己的密碼和原因 */
+admin.post('/backups/:id/restore', async c => {
+  const b = await body(c), u = me(c), k = 'restore:' + u.id;
+  await hit(k, 5, 15);
+  if (!(await checkPassword(db(), String(b.password ?? ''), u.password_hash))) { await mark(k); throw new ApiError(403, 'password_wrong'); }
+  return c.json(await restore(c, pid(c), str(b, 'reason')));
+});

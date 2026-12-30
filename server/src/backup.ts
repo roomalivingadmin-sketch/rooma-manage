@@ -1,0 +1,99 @@
+import { ApiError, audit, bad, conflict, db, me, notFound, sha256, tx } from './core.ts';
+import type { Sql } from './core.ts';
+import { backupStore, mainStore, secondStore } from './storage.ts';
+import type { Context } from 'hono';
+
+/** 依外鍵次序。登入憑證、Email 連結不備份；操作紀錄會放進備份檔作存檔，但還原時不會覆蓋現有紀錄。 */
+export const TABLES = ['users', 'settings', 'plans', 'price_items', 'price_history', 'units', 'unit_contacts', 'service_periods', 'referral_rewards', 'tickets', 'visits', 'ticket_items', 'approvals',
+  'itineraries', 'itinerary_stops', 'bills', 'bill_items', 'payments', 'staff', 'payouts', 'ledger_entries', 'files'];
+const FORMAT = 'rooma-manage-backup/1';
+const pipe = async (d: Uint8Array, s: any) => new Uint8Array(await new Response(new Blob([d as BlobPart]).stream().pipeThrough(s)).arrayBuffer());
+const gzip = (s: string) => pipe(new TextEncoder().encode(s), new CompressionStream('gzip'));
+
+export async function createBackup(kind: 'auto' | 'manual' | 'pre_restore', by: string | null) {
+  const text = await db().begin('isolation level repeatable read read only', async (t: any) => {
+    const parts: string[] = [];
+    for (const n of [...TABLES, 'audit_logs']) parts.push(`${JSON.stringify(n)}:${(await t`select coalesce(json_agg(x), '[]')::text j from ${t(n)} x`)[0].j}`);
+    return `{"format":"${FORMAT}","created_at":"${new Date().toISOString()}","tables":{${parts.join(',')}}}`;
+  }) as string;
+  const data = await gzip(text), hash = await sha256(data), key = `db/${new Date().toISOString().replace(/[:.]/g, '-')}-${kind}.json.gz`;
+  await backupStore().put(key, data, 'application/gzip');
+  const back = await backupStore().get(key);                       // 寫入後立即讀回校驗
+  if (!back || await sha256(back) !== hash) throw new Error('backup write verification failed');
+  let second: Date | null = null;
+  if (secondStore()) { try { await secondStore()!.put(key, data, 'application/gzip'); second = new Date(); } catch (e) { console.error('second backup location failed', e); } }
+  const [r] = await db()`insert into backups(kind, key, sha256, size, counts, created_by, verified_at, secondary_at) values (${kind}, ${key}, ${hash}, ${data.length}, ${db().json(countTables(JSON.parse(text).tables))}, ${by}, now(), ${second}) returning *`;
+  return r;
+}
+const countTables = (t: Record<string, any[]>) => Object.fromEntries(Object.entries(t).map(([k, v]) => [k, v.length]));
+
+/** 把還未備份的照片複製到備份空間（和第二位置）。分批執行。 */
+export async function copyFiles(limit = 25) {
+  const second = secondStore();
+  const rows = await db()`select * from files where backed_up_at is null ${second ? db()`or secondary_at is null` : db()``} order by created_at limit ${limit}`;
+  let failed = 0;
+  for (const f of rows) {
+    try {
+      const d = await mainStore().get(f.key) ?? await backupStore().get('files/' + f.key);
+      if (!d || await sha256(d) !== f.sha256) throw new Error('missing or damaged ' + f.key);
+      if (!f.backed_up_at) { await backupStore().put('files/' + f.key, d, f.mime); await db()`update files set backed_up_at = now() where id = ${f.id}`; }
+      if (second && !f.secondary_at) { await second.put('files/' + f.key, d, f.mime); await db()`update files set secondary_at = now() where id = ${f.id}`; }
+    } catch (e) { failed++; console.error('file backup failed', f.id, e); }
+  }
+  const [{ n }] = await db()`select count(*)::int n from files where backed_up_at is null ${second ? db()`or secondary_at is null` : db()``}`;
+  return { copied: rows.length - failed, failed, remaining: n };
+}
+
+/** 校驗照片：逐張比對 SHA-256；主空間遺失或損壞時由備份修復 */
+export async function verifyFiles(after: string | null, limit = 25) {
+  const rows = await db()`select * from files ${after ? db()`where id > ${after}` : db()``} order by id limit ${limit}`;
+  let ok = 0; const repaired: string[] = [], broken: string[] = [];
+  for (const f of rows) {
+    const d = await mainStore().get(f.key);
+    if (d && await sha256(d) === f.sha256) { ok++; continue; }
+    let good: Uint8Array | null = null;
+    for (const s of [backupStore(), secondStore()]) { if (!s || good) continue; const x = await s.get('files/' + f.key); if (x && await sha256(x) === f.sha256) good = x; }
+    if (good) { await mainStore().put(f.key, good, f.mime); repaired.push(f.id); } else broken.push(f.id);
+  }
+  return { ok, repaired, broken, next: rows.length === limit ? rows.at(-1)!.id : null };
+}
+
+export async function readBackup(b: any): Promise<Uint8Array> {
+  for (const s of [backupStore(), secondStore()]) {
+    const d = await s?.get(b.key).catch(() => null);
+    if (d && await sha256(d) === b.sha256) return d;
+  }
+  throw conflict('backup_damaged');
+}
+export async function parseBackup(d: Uint8Array) {
+  let j: any;
+  try { j = JSON.parse(new TextDecoder().decode(await pipe(d, new DecompressionStream('gzip')))); } catch { throw bad('backup_invalid'); }
+  if (j?.format !== FORMAT || !TABLES.every(t => Array.isArray(j.tables?.[t]))) throw bad('backup_invalid');
+  if (!j.tables.users.some((u: any) => u.role === 'admin' && u.status === 'active')) throw bad('backup_no_admin');
+  return j;
+}
+
+export async function restore(c: Context, id: string, reason: string) {
+  const [b] = await db()`select * from backups where id = ${id}`;
+  if (!b) throw notFound();
+  const j = await parseBackup(await readBackup(b));            // 先完整校驗，才動現有資料
+  const safety = await createBackup('pre_restore', me(c).id);  // 還原前自動備份現況
+  await tx(async t => {
+    await t`select set_config('rooma.restoring', 'on', true)`;
+    await t`truncate ${t(TABLES)}, sessions, email_tokens`;
+    for (const n of TABLES) await t`insert into ${t(n)} overriding system value select * from json_populate_recordset(null::${t(n)}, ${JSON.stringify(j.tables[n])}::text::json)`;
+    // 流水號接在最大號碼之後；包括備份之後開過的號碼，避免同一號碼用兩次
+    await t`select setval(pg_get_serial_sequence('price_history', 'id'), greatest((select coalesce(max(id), 1) from price_history), 1))`;
+    await t`update backups set restored_at = now() where id = ${id}`;
+    await audit(t, c, 'backup_restored', 'backup', id, { safety_backup: safety.id }, { counts: countTables(j.tables), backup_created_at: j.created_at }, reason);
+  });
+  return { safety_backup: safety.id };
+}
+
+export async function prune() {
+  // 自動備份：保留最近 30 天，另外每月第一份長期保留
+  const old = await db()`select * from backups b where kind = 'auto' and created_at < now() - interval '30 days'
+    and id not in (select distinct on (date_trunc('month', created_at)) id from backups where kind = 'auto' order by date_trunc('month', created_at), created_at)`;
+  for (const b of old) { await backupStore().del(b.key); await secondStore()?.del(b.key); await db()`delete from backups where id = ${b.id}`; }
+  return old.length;
+}

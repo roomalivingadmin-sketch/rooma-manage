@@ -1,0 +1,36 @@
+{
+  "name": "rooma-manage",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev:api": "tsx server/src/node.ts",
+    "dev:web": "vite web",
+    "typecheck": "tsc --noEmit",
+    "test": "tsx --test --test-concurrency=1 server/test/*.test.ts",
+    "build:web": "vite build web",
+    "build:api": "node scripts/build-api.mjs",
+    "build": "npm run typecheck && npm run build:web && npm run build:api",
+    "e2e": "tsx e2e/run.ts"
+  },
+  "dependencies": {
+    "aws4fetch": "^1.0.20",
+    "hono": "^5.0.6",
+    "postgres": "^4.4.0",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1"
+  },
+  "devDependencies": {
+    "@hono/node-server": "^2.2.0",
+    "@types/node": "^26.6.12",
+    "@types/react": "^19.3.4",
+    "@types/react-dom": "^19.3.0",
+    "@vitejs/plugin-react": "^6.4.0",
+    "deno": "^2.9.10",
+    "esbuild": "^0.28.2",
+    "playwright-core": "^1.66.1",
+    "tsx": "^4.23.18",
+    "typescript": "^7.1.2",
+    "vite": "^8.4.6"
+  }
+}
