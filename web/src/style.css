@@ -71,4 +71,4 @@ dialog{border:0;border-radius:14px;padding:1.2rem;width:min(560px,calc(100vw - 1
 @media print{.shell{display:block}}
 .lang button{white-space:nowrap}
 @media (min-width:700px){.menu a{padding:.27rem .8rem}.menu small{padding:.5rem .8rem .1rem}.logo img{max-width:140px}.lang button{padding:.35rem .7rem}}
-@media (min-width:1200px){.kpis{grid-template-columns:repeat(auto-fit,minmax(150px,1fr))}}
+@media (min-width:700px){.kpis:has(>:nth-child(6)){grid-template-columns:repeat(3,minmax(0,1fr))}}
