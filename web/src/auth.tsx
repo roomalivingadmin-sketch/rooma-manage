@@ -40,7 +40,7 @@ export const PlanPick = ({ plans, v, set, noTrial }: { plans: any[] | null; v: s
   <small className="mute">{L('价格是每个单位计算。会员享有优惠维修价，维修工钱和材料另计。提前退出不退已付的会员费。', 'Harga setiap unit. Upah dan bahan pembaikan berasingan. Yuran yang dibayar tidak dipulangkan.', 'Priced per unit. Members get our repair rates; labour and materials are billed separately. Fees already paid are not refunded.')}</small></div>;
 
 export const Pending = ({ me, reload }: any) => <div className="card"><h1>{L('等待审核', 'Menunggu kelulusan', 'Awaiting approval')}</h1><p>{L('注册已完成。管理员批准后就可以使用。', 'Pendaftaran selesai. Boleh digunakan selepas admin meluluskan.', 'You are signed up. You can start once the admin approves your account.')}</p><p className="mute">{me.email}</p><div className="row"><button className="btn" onClick={reload}>{L('查看是否已批准', 'Semak kelulusan', 'Check approval')}</button><button className="link" onClick={() => logout(reload)}>{L('登出', 'Log keluar', 'Log out')}</button></div></div>;
-const logout = async (reload: () => void) => { await api('POST', '/auth/logout').catch(() => {}); setToken(null); go('/'); reload(); };
+export const logout = async (reload: () => void) => { await api('POST', '/auth/logout').catch(() => {}); setToken(null); go('/'); reload(); };
 
 export function PlaceIn({ addr, setAddr, pos, setPos, label }: { addr: string; setAddr: (s: string) => void; pos: any; setPos: (p: any) => void; label: string }) {
   const [t, set] = useState(pos ? `${pos.lat}, ${pos.lng}` : ''), bad = !!t && !parsePlace(t);

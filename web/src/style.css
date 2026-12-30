@@ -72,3 +72,6 @@ dialog{border:0;border-radius:14px;padding:1.2rem;width:min(560px,calc(100vw - 1
 .lang button{white-space:nowrap}
 @media (min-width:700px){.menu a{padding:.27rem .8rem}.menu small{padding:.5rem .8rem .1rem}.logo img{max-width:140px}.lang button{padding:.35rem .7rem}}
 @media (min-width:700px){.kpis:has(>:nth-child(6)){grid-template-columns:repeat(3,minmax(0,1fr))}}
+.who{display:flex;gap:.6rem;align-items:center;justify-content:space-between;border-top:1px solid var(--line);padding-top:.6rem}.who span{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.drawer .who{margin-top:.8rem}
+@media (max-width:699px){.topbar .who{display:none}}
+@media (min-width:700px){.topbar .hr{border-top:0;padding-top:0}}

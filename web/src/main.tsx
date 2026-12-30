@@ -3,7 +3,7 @@ import { createRoot } from 'react-dom/client';
 import './style.css';
 import { Ctx, Err, L, Load, api, go, onLogout, setLang, setToken, state, theme } from './lib.tsx';
 import type { Lang } from './lib.tsx';
-import { Account, Forgot, Login, Pending, SetPassword } from './auth.tsx';
+import { Account, Forgot, Login, Pending, SetPassword, logout } from './auth.tsx';
 import { Home } from './home.tsx';
 import { NewTicket, TicketList, TicketPage } from './tickets.tsx';
 import { NewUnit, Rewards, Units } from './units.tsx';
@@ -48,11 +48,12 @@ function App() {
     : page === 'day' && t ? <MyDay /> : page === 'dispatch' && a ? <Dispatch />
     : page === 'units' && !t ? (id === 'new' ? <NewUnit /> : <Units />) : page === 'bills' && !t ? (id ? <BillPage id={id} key={id} /> : <BillList init={q.get('s')} />)
     : page === 'doc' && !t && id ? <BillDoc id={id} pay={sub || null} key={hash} /> : page === 'news' && !t ? <NewsPage /> : page === 'reminders' && a ? <Reminders /> : page === 'bank' && a ? <Bank /> : page === 'report' && !t ? <Report /> : page === 'rewards' && !t ? <Rewards /> : page === 'users' && a ? <Users /> : page === 'finance' && a ? <Finance /> : page === 'prices' && a ? <Prices /> : page === 'backups' && a ? <Backups /> : page === 'audit' && a ? <Audit /> : <Home />;
-  const tabs = nav.slice(0, nav.length > 5 ? 4 : 5), links = (xs: [string, string][]) => xs.map(([k, n]) => <a key={k} href={'#/' + k} className={(page || '') === k ? 'on' : ''} aria-current={(page || '') === k ? 'page' : undefined}>{n}</a>);
+  const tabs = nav.slice(0, nav.length > 5 ? 4 : 3), links = (xs: [string, string][]) => xs.map(([k, n]) => <a key={k} href={'#/' + k} className={(page || '') === k ? 'on' : ''} aria-current={(page || '') === k ? 'page' : undefined}>{n}</a>);
+  const out = <button className="btn sm out" onClick={() => logout(reload)}>{L('登出', 'Log keluar', 'Log out')}</button>;
   const side = a ? GROUPS().map(([g, ks]) => <div key={g}><small>{g}</small>{links(ks.map(k => nav.find(x => x[0] === k)!))}</div>) : links(nav);
-  return <Ctx.Provider value={ctx}><div className="shell"><header className="topbar noprint"><a className="logo" href="#/"><img src="./logo.png" alt="ROOMA" /></a><nav className="menu">{side}</nav>{pick}</header><main key={state.lang}>{body}</main></div>
-    <nav className="tabs">{links(tabs)}{nav.length > 5 && <button className={more || !tabs.some(x => x[0] === (page || '')) ? 'on' : ''} onClick={() => setMore(!more)}>{L('更多', 'Lagi', 'More')}</button>}</nav>
-    {more && <div className="shade" onClick={() => setMore(false)}><nav className="drawer" onClick={e => e.stopPropagation()}><div className="row sp"><b>{L('全部功能', 'Semua', 'All pages')}</b><button className="btn sm" onClick={() => setMore(false)}>{L('关闭', 'Tutup', 'Close')}</button></div>{side}</nav></div>}
+  return <Ctx.Provider value={ctx}><div className="shell"><header className="topbar noprint"><a className="logo" href="#/"><img src="./logo.png" alt="ROOMA" /></a><nav className="menu">{side}</nav><div className="who noprint"><span className="mute sm">{me.name}</span>{out}</div>{pick}</header><main key={state.lang}>{body}</main></div>
+    <nav className="tabs">{links(tabs)}<button className={more || !tabs.some(x => x[0] === (page || '')) ? 'on' : ''} onClick={() => setMore(!more)}>{L('更多', 'Lagi', 'More')}</button></nav>
+    {more && <div className="shade" onClick={() => setMore(false)}><nav className="drawer" onClick={e => e.stopPropagation()}><div className="row sp"><b>{L('全部功能', 'Semua', 'All pages')}</b><button className="btn sm" onClick={() => setMore(false)}>{L('关闭', 'Tutup', 'Close')}</button></div>{side}<div className="who"><span className="mute sm">{me.name}</span>{out}</div></nav></div>}
     {msg && <div className="toast" role="status">{msg}</div>}</Ctx.Provider>;
 }
 setLang(state.lang); document.documentElement.dataset.theme = theme.get();
