@@ -35,10 +35,9 @@ export async function boot(name: string) {
     const [{ l }] = await core.db()`select bootstrap_admin('boss@test.my', 'https://app.test') l`;
     return (await call(null, 'POST', '/auth/set-password', { token: linkToken(l), password: PW, name: 'Boss', phone: '0100', lang: 'zh' })).token as string;
   };
-  const owner = async (mail: string, a: string | null, plan = 'M12', code = '') => {
-    await call(null, 'POST', '/auth/register', { email: mail });
-    const r = await call(null, 'POST', '/auth/set-password', { token: lastMail(mail), password: PW, name: mail.split('@')[0], phone: '0123456789', lang: 'zh', plan, referral_code: code });
-    if (a) await call(a, 'POST', `/users/${r.user.id}/status`, { status: 'active' });
+  const owner = async (mail: string, a: string, plan = 'M12', code = '') => {
+    const { link } = await call(a, 'POST', '/users/invite', { role: 'owner' });
+    const r = await call(null, 'POST', '/auth/set-password', { token: linkToken(link), email: mail, password: PW, name: mail.split('@')[0], phone: '0123456789', lang: 'zh', plan, referral_code: code });
     return { tok: r.token as string, id: r.user.id as string, code: r.user.referral_code as string };
   };
   const tech = async (mail: string, a: string) => {
@@ -51,7 +50,7 @@ export async function boot(name: string) {
   const photo = async (tok: string, kind: string) => (await call(tok, 'POST', '/files?kind=' + kind, jpg())).id as string;
   const today = async () => core.today(core.db());
   const unit = async (tok: string, o: any = {}) => call(tok, 'POST', '/units', { name: 'A-01', address: 'Jalan Test 1, Johor Bahru', area: 'Danga Bay', postcode: '80200', contacts: [{ name: 'Ali', phone: '0111' }], access: 'PIN 4321#', plan: 'M12', start_date: await today(), ...o });
-  const ticket = async (tok: string, unit_id: string, o: any = {}) => call(tok, 'POST', '/tickets', { unit_id, location: '廚房', description: '漏水', contact_name: 'Ali', contact_phone: '0111', file_ids: [await photo(tok, 'issue')], ...o });
+  const ticket = async (tok: string, unit_id: string, o: any = {}) => call(tok, 'POST', '/tickets', { unit_id, location: '厨房', description: '漏水', contact_name: 'Ali', contact_phone: '0111', file_ids: [await photo(tok, 'issue')], ...o });
   const pay = async (o: string, a: string, bill: string) => {
     await call(o, 'POST', `/bills/${bill}/payments`, { file_ids: [await photo(o, 'receipt')], paid_on: await today() });
     const b = await call(a, 'GET', '/bills/' + bill);

@@ -83,7 +83,7 @@ units.patch('/units/:id', async c => {
   return c.json({ ok: true });
 });
 
-// 門鎖資料：這裡只有管理員能看；每次查看都留紀錄（紀錄不含號碼）
+// 门锁资料：这里只有管理员能看；每次查看都留纪录（纪录不含号码）
 units.post('/units/:id/access', need('admin'), async c => {
   const id = pid(c), x = await myUnit(db(), c, id);
   await audit(db(), c, 'access_viewed', 'unit', id);
@@ -102,7 +102,7 @@ units.post('/units/:id/renew', async c => {
   }));
 });
 
-// 提前退出：不退會員費
+// 提前退出：不退会员费
 units.post('/units/:id/terminate', need('admin'), async c => {
   const b = await body(c), id = pid(c), reason = str(b, 'reason');
   await tx(async t => {
@@ -114,7 +114,7 @@ units.post('/units/:id/terminate', need('admin'), async c => {
   return c.json({ ok: true });
 });
 
-// 管理員修改某一段服務合約的日期
+// 管理员修改某一段服务合约的日期
 units.patch('/units/:id/periods/:pid', need('admin'), async c => {
   const b = await body(c), id = pid(c), p = pid(c, 'pid'), start = date(b, 'start_date'), end = date(b, 'end_date'), reason = str(b, 'reason');
   if (end < start) throw bad('field_invalid', { field: 'end_date' });
@@ -130,7 +130,7 @@ units.patch('/units/:id/periods/:pid', need('admin'), async c => {
   return c.json({ ok: true });
 });
 
-// ───────── 配套和維修價目（管理員） ─────────
+// ───────── 配套和维修价目（管理员） ─────────
 units.patch('/plans/:code', need('admin'), async c => {
   const b = await body(c), code = c.req.param('code') ?? '', m = int(b, 'monthly_sen', 1), reason = str(b, 'reason');
   await tx(async t => {
@@ -168,7 +168,7 @@ units.patch('/price-items/:id', need('admin'), async c => {
 });
 units.get('/price-history', need('admin'), async c => c.json(await db()`select h.*, u.name changed_by_name from price_history h left join users u on u.id = h.changed_by order by h.id desc limit 200`));
 
-// ───────── 介紹獎勵 ─────────
+// ───────── 介绍奖励 ─────────
 units.get('/rewards', need('admin', 'owner'), async c => {
   const u = me(c);
   return c.json(await db()`select r.id, r.status, r.qualified_on, r.used_at, a.name referrer_name, b.name referred_name, x.name used_unit_name, p.start_date, p.end_date
@@ -182,12 +182,12 @@ units.post('/rewards/:id/use', need('owner'), async c => {
     if (!r) throw notFound();
     if (r.status !== 'available') throw conflict('reward_used');
     const x = await myUnit(t, c, uuid(b, 'unit_id'), true);
-    // 只延長服務期：接在該單位最後一段服務之後
+    // 只延长服务期：接在该单位最后一段服务之后
     const [{ e }] = await t`select max(end_date) e from service_periods where unit_id = ${x.id} and status = 'active' and end_date >= today()`;
     if (!e) throw conflict('no_active_period');
     if ((await t`select 1 from service_periods where unit_id = ${x.id} and status = 'pending_payment'`).length) throw conflict('period_unpaid');
     const [p] = await t`insert into service_periods(unit_id, kind, months, amount_sen, start_date, end_date, status, note, created_by)
-      values (${x.id}, 'reward', 1, 0, ${e}::date + 1, period_end(${e}::date + 1, 1), 'active', '介紹獎勵', ${u.id}) returning *`;
+      values (${x.id}, 'reward', 1, 0, ${e}::date + 1, period_end(${e}::date + 1, 1), 'active', '介绍奖励', ${u.id}) returning *`;
     await t`update referral_rewards set status = 'used', used_unit_id = ${x.id}, period_id = ${p.id}, used_at = now() where id = ${id}`;
     await audit(t, c, 'reward_used', 'reward', id, { end_date: e }, { unit: x.name, end_date: p.end_date });
     return { end_date: p.end_date };

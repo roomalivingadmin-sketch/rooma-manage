@@ -1,6 +1,6 @@
 project_id = "rooma-manage"
 
 [functions.api]
-# 登入由系統自己檢查，每個 API 都會查資料庫的帳戶和角色
+# 登入由系统自己检查，每个 API 都会查资料库的账户和角色
 verify_jwt = false
 entrypoint = "./functions/api/index.js"

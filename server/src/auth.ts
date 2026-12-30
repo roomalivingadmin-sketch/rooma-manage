@@ -5,16 +5,16 @@ import type { Role, Sql, User } from './core.ts';
 import { emailReady, mails, send } from './mail.ts';
 
 const SESSION_DAYS: Record<Role, number> = { admin: 7, owner: 30, technician: 30 };
-const LINK_HOURS = { verify: 24, reset: 1, invite: 72 };
+const LINK_HOURS = { reset: 1, invite: 72 };
 
-export async function makeLink(t: Sql, purpose: 'verify' | 'reset' | 'invite', mail: string, o: { userId?: string; payload?: any; by?: string } = {}) {
+export async function makeLink(t: Sql, purpose: 'reset' | 'invite', mail: string, o: { userId?: string; payload?: any; by?: string } = {}) {
   const tok = randomToken();
-  // 同一 Email 同一用途，舊連結立即失效
-  await t`update email_tokens set used_at = now() where lower(email) = ${mail.toLowerCase()} and purpose = ${purpose} and used_at is null`;
+  // 同一 Email 同一用途，旧链接立即失效
+  if (mail) await t`update email_tokens set used_at = now() where lower(email) = ${mail.toLowerCase()} and purpose = ${purpose} and used_at is null`;
   await t`insert into email_tokens(token_hash, purpose, email, user_id, payload, expires_at, created_by)
     values (${await sha256(tok)}, ${purpose}, ${mail.toLowerCase()}, ${o.userId ?? null}, ${t.json(o.payload ?? {})},
       now() + make_interval(hours => ${LINK_HOURS[purpose]}), ${o.by ?? null})`;
-  return `${appUrl()}/#/set-password?token=${tok}`;   // token 放在 # 之後，不會送到網頁伺服器紀錄
+  return `${appUrl()}/#/set-password?token=${tok}`;   // token 放在 # 之后，不会送到网页伺服器纪录
 }
 
 const newReferral = () => {
@@ -32,7 +32,7 @@ async function openSession(t: Sql, u: User) {
   return { token: tok, user: publicUser(u) };
 }
 
-/** 每個受保護 API 都先經這裡：以登入憑證查資料庫，角色和狀態以資料庫為準。 */
+/** 每个受保护 API 都先经这里：以登入凭证查资料库，角色和状态以资料库为准。 */
 export const authenticate = async (c: Context, next: () => Promise<void>) => {
   const tok = (c.req.header('authorization') ?? '').replace(/^Bearer /, '');
   if (!/^[0-9a-f]{64}$/.test(tok)) throw new ApiError(401, 'login_required');
@@ -47,17 +47,7 @@ export const authenticate = async (c: Context, next: () => Promise<void>) => {
 // ───────── 不需登入 ─────────
 export const publicAuth = new Hono();
 
-publicAuth.post('/auth/register', async c => {
-  const mail = email(await body(c));
-  if (!emailReady()) throw new ApiError(503, 'email_not_configured');
-  await hit('mail:' + mail, 5, 60); await hit('mailip:' + ip(c), 20, 60);
-  await mark('mail:' + mail); await mark('mailip:' + ip(c));
-  const [u] = await db()`select id, status from users where lower(email) = ${mail}`;
-  // 已有帳戶 → 寄找回密碼連結；不會建立第二個屋主，也不向陌生人透露 Email 是否已註冊
-  if (u?.status === 'disabled') return c.json({ ok: true });
-  await send({ to: mail, ...(u ? mails.exists(await makeLink(db(), 'reset', mail, { userId: u.id })) : mails.verify(await makeLink(db(), 'verify', mail))) });
-  return c.json({ ok: true });
-});
+// 不开放自行注册：屋主、师傅、管理员都由管理员建立一次性链接
 
 publicAuth.post('/auth/forgot', async c => {
   const mail = email(await body(c));
@@ -90,11 +80,13 @@ publicAuth.post('/auth/set-password', async c => {
     if (r.purpose === 'reset') {
       [u] = await t<User[]>`update users set password_hash = ${await hashPassword(t, pw)} where id = ${r.user_id} and status <> 'disabled' returning *`;
       if (!u) throw bad('link_invalid');
-      await t`delete from sessions where user_id = ${u.id}`;   // 重設密碼後，所有裝置重新登入
+      await t`delete from sessions where user_id = ${u.id}`;   // 重设密码后，所有装置重新登入
       c.set('user' as never, u as never);
       await audit(t, c, 'password_reset', 'user', u.id);
     } else {
-      const role: Role = r.purpose === 'invite' ? r.payload.role : 'owner';
+      if (r.purpose !== 'invite') throw bad('link_invalid');
+      const role: Role = r.payload.role;
+      const mail = r.email || email(b);   // 屋主链接可以不预填 Email，由屋主自己填
       let referredBy: string | null = null, plan: string | null = null;
       if (role === 'owner') {
         plan = str(b, 'plan', { max: 10 });
@@ -106,11 +98,11 @@ publicAuth.post('/auth/set-password', async c => {
           referredBy = ref.id;
         }
       }
-      if ((await t`select 1 from users where lower(email) = ${r.email}`).length) throw conflict('email_exists');
+      if ((await t`select 1 from users where lower(email) = ${mail}`).length) throw conflict('email_exists');
       [u] = await t<User[]>`insert into users(email, role, status, name, phone, lang, password_hash, referral_code, referred_by, preferred_plan, approved_at, approved_by)
-        values (${r.email}, ${role}, ${role === 'owner' ? 'pending' : 'active'}, ${str(b, 'name', { max: 100 })}, ${str(b, 'phone', { max: 30 })},
+        values (${mail}, ${role}, 'active', ${str(b, 'name', { max: 100 })}, ${str(b, 'phone', { max: 30 })},
           ${oneOf(b, 'lang', ['zh', 'ms', 'en'])}, ${await hashPassword(t, pw)}, ${newReferral()}, ${referredBy}, ${plan},
-          ${role === 'owner' ? null : new Date()}, ${r.created_by}) returning *`;
+          ${new Date()}, ${r.created_by}) returning *`;
       c.set('user' as never, u as never);
       await audit(t, c, 'account_created', 'user', u.id, null, { email: u.email, role, status: u.status, referred_by: referredBy, plan });
     }
@@ -129,7 +121,7 @@ publicAuth.post('/auth/login', async c => {
   return c.json(await openSession(db(), u));
 });
 
-// ───────── 自己的帳戶 ─────────
+// ───────── 自己的账户 ─────────
 export const account = new Hono();
 
 account.get('/me', c => c.json(publicUser(me(c))));
@@ -151,7 +143,7 @@ account.patch('/me', async c => {
   }));
 });
 
-// ───────── 管理員：帳戶管理 ─────────
+// ───────── 管理员：账户管理 ─────────
 export const users = new Hono();
 users.use('/users/*', need('admin')); users.use('/users', need('admin'));
 
@@ -161,15 +153,16 @@ users.get('/users', async c => c.json(await db()`
   from users u left join users r on r.id = u.referred_by order by (u.status = 'pending') desc, u.created_at desc`));
 
 users.post('/users/invite', async c => {
-  const b = await body(c), mail = email(b), role = oneOf(b, 'role', ['technician', 'admin']), name = str(b, 'name', { max: 100 });
-  if ((await db()`select 1 from users where lower(email) = ${mail}`).length) throw conflict('email_exists');
+  const b = await body(c), role = oneOf(b, 'role', ['owner', 'technician', 'admin']);
+  const mail = role === 'owner' && !b.email ? '' : email(b), name = str(b, 'name', { max: 100, opt: role === 'owner' });
+  if (mail && (await db()`select 1 from users where lower(email) = ${mail}`).length) throw conflict('email_exists');
   const link = await tx(async t => {
     const l = await makeLink(t, 'invite', mail, { payload: { role, name }, by: me(c).id });
     await audit(t, c, 'user_invited', 'user', null, null, { email: mail, role, name });
     return l;
   });
   let emailed = false;
-  if (emailReady()) { try { await send({ to: mail, ...mails.invite(link) }); emailed = true; } catch { /* 顯示連結給管理員自行傳送 */ } }
+  if (mail && emailReady()) { try { await send({ to: mail, ...mails.invite(link) }); emailed = true; } catch { /* 显示链接给管理员自行传送 */ } }
   return c.json({ link, emailed });
 });
 

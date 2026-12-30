@@ -7,15 +7,15 @@ import { costs } from './tickets.ts';
 
 export const money = new Hono();
 
-/** 逾期費：每張帳單只加一次。資料庫唯一索引保證同時執行也不會重複。
- *  屋主已上載收據（待核對）的帳單不加。 */
+/** 逾期费：每张账单只加一次。资料库唯一索引保证同时执行也不会重复。
+ *  屋主已上传收据（待核对）的账单不加。 */
 export async function applyLateFees(t: Sql) {
   const fee: number = await setting(t, 'late_fee_sen');
   const due = await t`select b.* from bills b where b.status = 'awaiting_payment' and b.due_date < today()
     and not exists (select 1 from bill_items i where i.bill_id = b.id and i.kind = 'late_fee') for update of b skip locked`;
   const d = await today(t);
   for (const b of due) {
-    const r = await t`insert into bill_items(bill_id, kind, description, unit_sen, amount_sen, calc) values (${b.id}, 'late_fee', ${`逾期費（到期日 ${b.due_date}，計算日 ${d}）`}, ${fee}, ${fee},
+    const r = await t`insert into bill_items(bill_id, kind, description, unit_sen, amount_sen, calc) values (${b.id}, 'late_fee', ${`逾期费（到期日 ${b.due_date}，计算日 ${d}）`}, ${fee}, ${fee},
       ${t.json({ due_date: b.due_date, applied_on: d, reason: 'overdue_once' })}) on conflict do nothing`;
     if (r.count) {
       await t`update bills set total_sen = total_sen + ${fee} where id = ${b.id}`;
@@ -31,7 +31,7 @@ export async function makeAllowances(t: Sql) {
     where s.active and s.allowance_sen > 0 on conflict do nothing`;
   return r.count;
 }
-/** 每日工作：第一個請求或排程觸發，當天只跑一次 */
+/** 每日工作：第一个请求或排程触发，当天只跑一次 */
 let lastDay = '';
 export const resetDaily = () => { lastDay = ''; };
 export async function daily() {
@@ -48,7 +48,7 @@ export async function daily() {
   lastDay = d;
 }
 
-// ───────── 帳單 ─────────
+// ───────── 账单 ─────────
 money.use('/bills/*', need('admin', 'owner')); money.use('/bills', need('admin', 'owner'));
 money.get('/bills', async c => {
   const u = me(c), s = db();
@@ -96,7 +96,7 @@ money.post('/bills', need('admin'), async c => {
       if ((await t`select 1 from bills where visit_id = ${v.id} and status <> 'void'`).length) throw conflict('already_billed');
       [ref] = await t`select * from tickets where id = ${v.ticket_id}`;
       const fee: number = await setting(t, 'no_access_sen');
-      lines.push({ kind: 'no_access', description: `空跑費 ${ref.no}（${new Date(v.visited_at.getTime() + 8 * 3600e3).toISOString().slice(0, 10)}）`, qty: 1, unit_sen: fee, amount_sen: fee });
+      lines.push({ kind: 'no_access', description: `空跑费 ${ref.no}（${new Date(v.visited_at.getTime() + 8 * 3600e3).toISOString().slice(0, 10)}）`, qty: 1, unit_sen: fee, amount_sen: fee });
       link = { visit_id: v.id };
     }
     const d = await today(t);
@@ -123,7 +123,7 @@ money.patch('/bills/:id', need('admin'), async c => {
   return c.json({ ok: true });
 });
 
-/** 帳單開錯：作廢（保留紀錄）後可重新開 */
+/** 账单开错：作废（保留纪录）后可重新开 */
 money.post('/bills/:id/void', need('admin'), async c => {
   const b = await body(c), id = pid(c), reason = str(b, 'reason');
   await tx(async t => {
@@ -137,7 +137,7 @@ money.post('/bills/:id/void', need('admin'), async c => {
   return c.json({ ok: true });
 });
 
-// ───────── 收據和核對到款 ─────────
+// ───────── 收据和核对到款 ─────────
 money.post('/bills/:id/payments', need('owner'), async c => {
   const b = await body(c), id = pid(c), u = me(c), f = uuids(b, 'file_ids', 3);
   if (!f.length) throw bad('receipt_required');
@@ -159,12 +159,12 @@ const CAT: Record<string, string> = { labor: 'repair_labor', special_labor: 'rep
 async function splitLabor(t: Sql, bill: any) {
   if (bill.kind !== 'repair') return;
   const rule = await setting(t, 'labor_split');
-  if (!rule) return;     // 未確認規則前不計算
+  if (!rule) return;     // 未确认规则前不计算
   const [{ n }] = await t`select coalesce(sum(amount_sen), 0)::int n from bill_items where bill_id = ${bill.id} and kind in ('labor','special_labor')`;
   if (!n) return;
   let left = n;
   for (const [i, s] of rule.shares.entries()) {
-    const amt = i === rule.shares.length - 1 ? left : Math.ceil(n * s.bp / 10000);   // 除不盡的 1 仙歸第一位，總數必定相等
+    const amt = i === rule.shares.length - 1 ? left : Math.ceil(n * s.bp / 10000);   // 除不尽的 1 仙归第一位，总数必定相等
     left -= amt;
     await t`insert into payouts(kind, staff_id, month, bill_id, amount_sen, calc) values ('labor', ${s.staff_id}, date_trunc('month', ${bill.paid_on}::date)::date, ${bill.id}, ${amt},
       ${t.json({ bill: bill.no, labor_sen: n, share_bp: s.bp, rule_confirmed_at: rule.confirmed_at })}) on conflict do nothing`;
@@ -202,7 +202,7 @@ money.post('/payments/:id/review', need('admin'), async c => {
     if (on > await today(t)) throw bad('field_invalid', { field: 'received_on' });
     await t`update payments set status = 'approved', reviewed_by = ${u.id}, reviewed_at = now(), review_note = ${note} where id = ${id}`;
     const [bill] = await t`update bills set status = 'paid', paid_on = ${on} where id = ${x.id} returning *`;
-    // 按分類入帳：會員費、工錢、材料、空跑費、逾期費分開
+    // 按分类入账：会员费、工钱、材料、空跑费、逾期费分开
     const g = await t`select kind, sum(amount_sen)::int s from bill_items where bill_id = ${x.id} group by kind`;
     const by: Record<string, number> = {};
     for (const i of g) by[CAT[i.kind]] = (by[CAT[i.kind]] ?? 0) + i.s;
@@ -217,10 +217,10 @@ money.post('/payments/:id/review', need('admin'), async c => {
 });
 
 async function reverseEntry(t: Sql, e: any, reason: string, by: string) {
-  return (await t`insert into ledger_entries ${t({ entry_date: await today(t), direction: e.direction === 'in' ? 'out' : 'in', category: e.category, amount_sen: e.amount_sen, description: `沖銷 ${e.no}`,
+  return (await t`insert into ledger_entries ${t({ entry_date: await today(t), direction: e.direction === 'in' ? 'out' : 'in', category: e.category, amount_sen: e.amount_sen, description: `冲销 ${e.no}`,
     bill_id: e.bill_id, payment_id: e.payment_id, payout_id: e.payout_id, reverses_id: e.id, reason, created_by: by })} returning *`)[0];
 }
-/** 核對錯誤：沖銷整筆到款，帳單回到待付款 */
+/** 核对错误：冲销整笔到款，账单回到待付款 */
 money.post('/payments/:id/reverse', need('admin'), async c => {
   const b = await body(c), id = pid(c), reason = str(b, 'reason'), u = me(c);
   await tx(async t => {
@@ -252,7 +252,7 @@ money.get('/ledger', async c => {
   const m = month(c.req.query('month')), t = db();
   const rows = await t`select e.*, u.name created_by_name, r.no reverses_no, exists(select 1 from ledger_entries z where z.reverses_id = e.id) reversed
     from ledger_entries e left join users u on u.id = e.created_by left join ledger_entries r on r.id = e.reverses_id where e.entry_date >= ${m} and e.entry_date < ${m}::date + interval '1 month' order by e.entry_date desc, e.no desc`;
-  // 沖銷以負數抵銷原分類，不會同時誇大收入和支出
+  // 冲销以负数抵销原分类，不会同时夸大收入和支出
   const by = await t`select e.category, coalesce(r.direction, e.direction) direction, sum(case when e.reverses_id is null then e.amount_sen else -e.amount_sen end)::int amount_sen
     from ledger_entries e left join ledger_entries r on r.id = e.reverses_id where e.entry_date >= ${m} and e.entry_date < ${m}::date + interval '1 month' group by 1, 2 order by 2, 1`;
   const [{ balance }] = await t`select coalesce(sum(case direction when 'in' then amount_sen else -amount_sen end), 0)::float8 balance from ledger_entries`;
@@ -288,7 +288,7 @@ money.post('/ledger/:id/reverse', async c => {
   return c.json({ ok: true });
 });
 
-// ───────── 員工補貼和工錢分配 ─────────
+// ───────── 员工补贴和工钱分配 ─────────
 money.get('/finance/staff', async c => {
   const t = db();
   return c.json({ staff: await t`select * from staff order by active desc, name`, split: await setting(t, 'labor_split'),
@@ -338,13 +338,13 @@ money.post('/finance/payouts/:id/pay', async c => {
   return c.json({ ok: true });
 });
 
-// ───────── 屋主月報 ─────────
+// ───────── 屋主月报 ─────────
 money.get('/reports/owner', need('admin', 'owner'), async c => {
   const u = me(c), m = month(c.req.query('month')), t = db();
   const owner = u.role === 'owner' ? u.id : c.req.query('owner_id');
   if (!isUuid(owner)) throw bad('field_invalid', { field: 'owner_id' });
   const [o] = await t`select id, name, email, phone from users where id = ${owner} and role = 'owner'`; if (!o) throw notFound();
-  // 時間戳記轉成馬來西亞日期才比較月份
+  // 时间戳记转成马来西亚日期才比较月份
   const inM = (col: any) => t`(${col} at time zone 'Asia/Kuala_Lumpur')::date >= ${m}::date and (${col} at time zone 'Asia/Kuala_Lumpur')::date < ${m}::date + interval '1 month'`;
   const tk = await t`select t.id, t.no, t.location, t.description, t.status, t.created_at, t.completed_at, t.is_warranty, x.name unit_name, ${inM(t`t.created_at`)} submitted_in, coalesce(${inM(t`t.completed_at`)}, false) completed_in
     from tickets t join units x on x.id = t.unit_id where t.owner_id = ${owner} and (${inM(t`t.created_at`)} or ${inM(t`t.completed_at`)}) order by t.created_at`;

@@ -6,7 +6,7 @@ import { attach } from './files.ts';
 import { myUnit } from './units.ts';
 
 export const tickets = new Hono();
-/** 師傅現在是否需要聯絡人／門鎖：只限獲派而且還要上門的工單 */
+/** 师傅现在是否需要联络人／门锁：只限获派而且还要上门的工单 */
 const techCanEnter = (x: any) => ['scheduled', 'in_progress'].includes(x.status) || (x.status === 'returned' && x.returned_to === 'technician');
 
 async function lockTicket(t: Sql, c: Context, id: string) {
@@ -24,14 +24,14 @@ async function setStatus(t: Sql, c: Context, x: any, status: string, extra: Reco
   return n;
 }
 
-// ───────── 同意和費用計算 ─────────
+// ───────── 同意和费用计算 ─────────
 export async function costs(t: Sql, ticketId: string) {
   const items = await t`select i.*, p.name_ms, p.name_en from ticket_items i left join price_items p on p.id = i.price_item_id where i.ticket_id = ${ticketId} order by i.kind, i.name`;
   const [quote] = await t`select * from approvals where ticket_id = ${ticketId} and kind = 'special_quote' and status = 'approved'`;
   const [mat] = await t`select * from approvals where ticket_id = ${ticketId} and kind = 'material' and status = 'approved'`;
   const pending = await t`select * from approvals where ticket_id = ${ticketId} and status = 'pending'`;
   const sum = (k: string) => items.filter(i => i.kind === k).reduce((a, i) => a + i.amount_sen, 0);
-  const material = sum('material') + (quote?.material_sen ?? 0);           // 整張工單累計，不能拆細避開上限
+  const material = sum('material') + (quote?.material_sen ?? 0);           // 整张工单累计，不能拆细避开上限
   const threshold: number = await setting(t, 'material_threshold_sen');
   const agreed = Math.max(threshold, mat?.material_sen ?? 0, quote?.material_sen ?? 0);
   return { items, quote, material, labor: sum('labor') + (quote?.labor_sen ?? 0), consentOk: material <= agreed, pending };
@@ -52,7 +52,7 @@ export async function warranty(t: Sql, x: any) {
   return { root_id: root.id, root_no: root.no, until: root.warranty_until, free, used: n, visits: n + 1, in_period: ok, limit_reached: n >= free };
 }
 
-// ───────── 清單和詳情 ─────────
+// ───────── 清单和详情 ─────────
 tickets.get('/tickets', async c => {
   const u = me(c), s = db();
   const scope = u.role === 'owner' ? s`t.owner_id = ${u.id}` : u.role === 'technician' ? s`(t.technician_id = ${u.id})` : s`true`;
@@ -64,7 +64,7 @@ tickets.get('/tickets', async c => {
     where ${scope} order by t.created_at desc limit 1000`);
 });
 
-/** 附近可接手的工單：最多 10 張，只有地區和問題，沒有地址、電話、門鎖資料 */
+/** 附近可接手的工单：最多 10 张，只有地区和问题，没有地址、电话、门锁资料 */
 tickets.get('/tickets/pool', need('technician'), async c => {
   const u = me(c);
   return c.json(await db()`with mine as (select distinct x.area from tickets t join units x on x.id = t.unit_id where t.technician_id = ${u.id} and t.status in ('scheduled','in_progress'))
@@ -99,7 +99,7 @@ tickets.get('/tickets/:id', async c => {
   return c.json(o);
 });
 
-/** 門鎖／進門資料：管理員，或獲派而且尚未完工的師傅。每次查看都留紀錄。 */
+/** 门锁／进门资料：管理员，或获派而且尚未完工的师傅。每次查看都留纪录。 */
 tickets.post('/tickets/:id/access', need('admin', 'technician'), async c => {
   const u = me(c), id = pid(c);
   const [x] = await db()`select * from tickets where id = ${id}`;
@@ -108,7 +108,7 @@ tickets.post('/tickets/:id/access', need('admin', 'technician'), async c => {
   return c.json({ access: await unseal(x.access_enc) });
 });
 
-// ───────── 報修 ─────────
+// ───────── 报修 ─────────
 tickets.post('/tickets', need('owner', 'admin'), async c => {
   const b = await body(c), u = me(c);
   return c.json(await tx(async t => {
@@ -125,7 +125,7 @@ tickets.post('/tickets', need('owner', 'admin'), async c => {
   }));
 });
 
-/** 屋主補資料後重新提交 */
+/** 屋主补资料后重新提交 */
 tickets.patch('/tickets/:id', need('owner', 'admin'), async c => {
   const b = await body(c), id = pid(c);
   await tx(async t => {
@@ -139,7 +139,7 @@ tickets.patch('/tickets/:id', need('owner', 'admin'), async c => {
   return c.json({ ok: true });
 });
 
-/** 保固返修：3 個月內、同一地方最多另外 2 次免費 */
+/** 保固返修：3 个月内、同一地方最多另外 2 次免费 */
 tickets.post('/tickets/:id/warranty', need('owner', 'admin'), async c => {
   const b = await body(c), id = pid(c), u = me(c);
   return c.json(await tx(async t => {
@@ -161,7 +161,7 @@ tickets.post('/tickets/:id/warranty', need('owner', 'admin'), async c => {
   }));
 });
 
-/** 屋主回覆更換新品建議 */
+/** 屋主回复更换新品建议 */
 tickets.post('/tickets/:id/replacement', need('owner'), async c => {
   const b = await body(c), id = pid(c), r = b.accept === true ? 'accepted' : 'declined';
   await tx(async t => {
@@ -173,7 +173,7 @@ tickets.post('/tickets/:id/replacement', need('owner'), async c => {
   return c.json({ ok: true });
 });
 
-// ───────── 管理員審核、取消 ─────────
+// ───────── 管理员审核、取消 ─────────
 tickets.post('/tickets/:id/review', need('admin'), async c => {
   const b = await body(c), id = pid(c), a = oneOf(b, 'action', ['accept', 'return']);
   await tx(async t => {
@@ -220,7 +220,7 @@ tickets.get('/itineraries', need('admin', 'technician'), async c => {
     where i.date = ${day} ${tech ? s`and i.technician_id = ${tech}` : s``} order by h.name`);
 });
 
-/** 儲存某天某師傅的整條行程（工單和次序） */
+/** 保存某天某师傅的整条行程（工单和次序） */
 tickets.put('/itineraries', need('admin'), async c => {
   const b = await body(c), day = date(b, 'date'), tech = uuid(b, 'technician_id'), ids = uuids(b, 'ticket_ids', 30);
   await tx(async t => {
@@ -228,8 +228,8 @@ tickets.put('/itineraries', need('admin'), async c => {
     const it = await getItinerary(t, day, tech, me(c).id);
     const old = await t`select p.ticket_id, t.no from itinerary_stops p join tickets t on t.id = p.ticket_id where p.itinerary_id = ${it.id} order by p.position`;
     const nos: string[] = [];
-    const history: string[] = [];   // 已取消／空跑後重排的舊站點：保留在當天紀錄，不影響新安排
-    // 固定次序加鎖，避免兩個管理員同時排同一批工單時互相卡住
+    const history: string[] = [];   // 已取消／空跑后重排的旧站点：保留在当天纪录，不影响新安排
+    // 固定次序加锁，避免两个管理员同时排同一批工单时互相卡住
     const all = [...new Set([...ids, ...old.map(o => o.ticket_id)])].sort();
     const byId = new Map((await t`select * from tickets where id = any(${all}::uuid[]) order by id for update`).map(x => [x.id, x]));
     for (const id of ids) {
@@ -258,7 +258,7 @@ tickets.put('/itineraries', need('admin'), async c => {
   return c.json({ ok: true });
 });
 
-/** 師傅設定當天的出發地和結束地 */
+/** 师傅设定当天的出发地和结束地 */
 tickets.put('/itineraries/places', need('technician'), async c => {
   const b = await body(c), day = date(b, 'date'), u = me(c);
   await tx(async t => {
@@ -275,7 +275,7 @@ const km = (a: P, b: P) => {
   const r = Math.PI / 180, h = Math.sin((b.lat - a.lat) * r / 2) ** 2 + Math.cos(a.lat * r) * Math.cos(b.lat * r) * Math.sin((b.lng - a.lng) * r / 2) ** 2;
   return 12742 * Math.asin(Math.sqrt(h));
 };
-/** 直線距離排序：最近鄰 + 2-opt。沒有接地圖路線 API，不是即時路況。 */
+/** 直线距离排序：最近邻 + 2-opt。没有接地图路线 API，不是即时路况。 */
 export function orderByDistance<T extends P>(pts: T[], start: P | null, end: P | null): { order: T[]; km: number } {
   const len = (o: T[]) => { const full: P[] = [...(start ? [start] : []), ...o, ...(end ? [end] : [])]; return full.slice(1).reduce((a, p, i) => a + km(full[i], p), 0); };
   let best: T[] | null = null;
@@ -302,7 +302,7 @@ tickets.post('/itineraries/suggest', need('admin'), async c => {
   const has = rows.filter(r => r.lat != null && r.lng != null) as any[], none = rows.filter(r => r.lat == null || r.lng == null);
   const pt = (a: any, z: any) => (a != null && z != null ? { lat: a, lng: z } : null);
   const r = orderByDistance(has, pt(from?.start_lat, from?.start_lng), pt(from?.end_lat, from?.end_lng));
-  // 沒有座標的：放在同地區工單後面；找不到同區就排在最後（按地區、郵編）
+  // 没有座标的：放在同地区工单后面；找不到同区就排在最后（按地区、邮编）
   const out: any[] = [...r.order];
   for (const n of [...none].sort((a, z) => (a.area + a.postcode).localeCompare(z.area + z.postcode))) {
     let at = -1; out.forEach((o, i) => { if (o.area === n.area) at = i; });
@@ -311,7 +311,7 @@ tickets.post('/itineraries/suggest', need('admin'), async c => {
   return c.json({ ticket_ids: out.map(o => o.id), straight_km: none.length || !has.length ? null : Math.round(r.km * 10) / 10, no_coords: none.map(n => n.no), has_start: from?.start_lat != null });
 });
 
-// ───────── 師傅 ─────────
+// ───────── 师傅 ─────────
 tickets.post('/tickets/:id/claim', need('technician'), async c => {
   const id = pid(c), u = me(c);
   await tx(async t => {
@@ -321,7 +321,7 @@ tickets.post('/tickets/:id/claim', need('technician'), async c => {
     if ((await t`select 1 from approvals where ticket_id = ${id} and status = 'pending'`).length) throw conflict('quote_pending');
     const [{ d }] = await t`select today() d`;
     const it = await getItinerary(t, d, u.id, u.id);
-    await setStatus(t, c, x, 'scheduled', { technician_id: u.id, scheduled_date: d, claimed_by: u.id, claimed_at: new Date() }, '師傅自行接手', 'ticket_claimed');
+    await setStatus(t, c, x, 'scheduled', { technician_id: u.id, scheduled_date: d, claimed_by: u.id, claimed_at: new Date() }, '师傅自行接手', 'ticket_claimed');
     await t`insert into itinerary_stops select ${it.id}, ${id}, coalesce(max(position), 0) + 1 from itinerary_stops where itinerary_id = ${it.id} on conflict do nothing`;
   });
   return c.json({ ok: true });
@@ -337,7 +337,7 @@ tickets.post('/tickets/:id/start', need('technician'), async c => {
   return c.json({ ok: true });
 });
 
-/** 填寫維修項目和材料。工錢由價目表決定；材料累計超過上限會自動向屋主要求同意 */
+/** 填写维修项目和材料。工钱由价目表决定；材料累计超过上限会自动向屋主要求同意 */
 tickets.put('/tickets/:id/items', need('technician', 'admin'), async c => {
   const b = await body(c), id = pid(c), u = me(c);
   return c.json(await tx(async t => {
@@ -373,7 +373,7 @@ tickets.put('/tickets/:id/items', need('technician', 'admin'), async c => {
   }));
 });
 
-/** 特殊報價（只有管理員可建立） */
+/** 特殊报价（只有管理员可建立） */
 tickets.post('/tickets/:id/quote', need('admin'), async c => {
   const b = await body(c), id = pid(c);
   await tx(async t => {
@@ -404,7 +404,7 @@ tickets.post('/approvals/:id/decide', need('owner'), async c => {
   return c.json({ ok: true });
 });
 
-/** 師傅提交：完工，或到場但無法進入（空跑）。兩種都必須有照片。 */
+/** 师傅提交：完工，或到场但无法进入（空跑）。两种都必须有照片。 */
 tickets.post('/tickets/:id/submit', need('technician'), async c => {
   const b = await body(c), id = pid(c), u = me(c), kind = oneOf(b, 'kind', ['repair', 'no_access']);
   await tx(async t => {
@@ -424,7 +424,7 @@ tickets.post('/tickets/:id/submit', need('technician'), async c => {
   return c.json({ ok: true });
 });
 
-/** 管理員核對師傅提交的證明 */
+/** 管理员核对师傅提交的证明 */
 tickets.post('/tickets/:id/verify', need('admin'), async c => {
   const b = await body(c), id = pid(c);
   if (typeof b.approve !== 'boolean') throw bad('field_invalid', { field: 'approve' });
@@ -442,7 +442,7 @@ tickets.post('/tickets/:id/verify', need('admin'), async c => {
       if (!x.is_warranty) await t`update tickets set warranty_until = (today() + make_interval(months => ${await setting(t, 'warranty_months')}))::date where id = ${id}`;
     } else {
       const next = oneOf(b, 'next', ['to_schedule', 'cancelled']);
-      await setStatus(t, c, x, next, { technician_id: null, scheduled_date: null, claimed_by: null, claimed_at: null, ...(next === 'cancelled' ? { note: note || '無法進入' } : {}) }, note, 'no_access_verified');
+      await setStatus(t, c, x, next, { technician_id: null, scheduled_date: null, claimed_by: null, claimed_at: null, ...(next === 'cancelled' ? { note: note || '无法进入' } : {}) }, note, 'no_access_verified');
     }
     return { visit_id: v.id, kind: v.kind };
   }));

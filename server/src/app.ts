@@ -26,14 +26,14 @@ export function makeApp(base = '') {
     if (e instanceof ApiError) return c.json({ error: e.code, ...(e.info ?? {}) }, e.status as any);
     const pg = e as any;
     if (pg.code === '23505') return c.json({ error: 'duplicate' }, 409);
-    console.error(c.req.method, c.req.path, pg.code ?? '', e.message);   // 不把請求內容寫進伺服器紀錄
+    console.error(c.req.method, c.req.path, pg.code ?? '', e.message);   // 不把请求内容写进伺服器纪录
     return c.json({ error: 'server_error' }, 500);
   });
   app.notFound(c => c.json({ error: 'not_found' }, 404));
 
   app.get('/health', async c => { await db()`select 1`; return c.json({ ok: true }); });
 
-  // 排程：每日工作 + 自動備份。用 CRON_SECRET 驗證。
+  // 排程：每日工作 + 自动备份。用 CRON_SECRET 验证。
   app.post('/cron', async c => {
     const want = await secret('CRON_SECRET');
     if (want.length < 32 || await sha256(c.req.header('x-cron-secret') ?? '') !== await sha256(want)) throw new ApiError(403, 'forbidden');
@@ -42,7 +42,7 @@ export function makeApp(base = '') {
     let backup: string | null = null, pruned = 0;
     if (day.length) {
       try { backup = (await createBackup('auto', null)).id; pruned = await prune(); }
-      catch (e) { await db()`delete from job_runs where job = 'backup' and day = today()`; throw e; }   // 失敗：下一次排程會重試
+      catch (e) { await db()`delete from job_runs where job = 'backup' and day = today()`; throw e; }   // 失败：下一次排程会重试
     }
     return c.json({ backup, pruned, files: await copyFiles(25) });
   });

@@ -34,7 +34,7 @@ files.post('/files', async c => {
   return c.json({ id: f.id });
 });
 
-/** 把剛上載的檔案連到工單／到場紀錄／付款。只能用自己上載而且未使用的檔案。 */
+/** 把刚上传的档案连到工单／到场纪录／付款。只能用自己上传而且未使用的档案。 */
 export async function attach(t: Sql, u: User, ids: string[], kind: string, to: { ticket_id?: string; visit_id?: string; payment_id?: string }) {
   if (!ids.length) return;
   const r = await t`update files set ticket_id = ${to.ticket_id ?? null}, visit_id = ${to.visit_id ?? null}, payment_id = ${to.payment_id ?? null}
@@ -51,7 +51,7 @@ files.get('/files/:id', async c => {
   const ok = u.role === 'admin' ||
     (u.role === 'owner' && (f.ticket_owner === u.id || f.bill_owner === u.id || (!f.ticket_id && !f.payment_id && f.uploaded_by === u.id))) ||
     (u.role === 'technician' && f.kind !== 'receipt' && (f.technician_id === u.id || f.visited || (!f.ticket_id && f.uploaded_by === u.id)));
-  if (!ok) throw notFound();   // 不透露檔案是否存在
+  if (!ok) throw notFound();   // 不透露档案是否存在
   const data = await mainStore().get(f.key);
   if (!data) throw notFound();
   return c.body(data as any, 200, { 'content-type': f.mime, 'cache-control': 'private, no-store', 'content-disposition': 'inline', 'x-content-type-options': 'nosniff', 'content-security-policy': "default-src 'none'" });

@@ -3,16 +3,16 @@ import { env } from './core.ts';
 
 export interface Store { put(key: string, data: Uint8Array, mime: string): Promise<void>; get(key: string): Promise<Uint8Array | null>; del(key: string): Promise<void> }
 
-/** Supabase 私有 bucket。只有後端的 secret key 能讀寫。 */
+/** Supabase 私有 bucket。只有后端的 secret key 能读写。 */
 export const supabaseStore = (bucket: string): Store => {
   const base = `${env('SUPABASE_URL')}/storage/v1/object/${bucket}/`;
   const key = () => {
     const own = env('STORAGE_SECRET_KEY'); if (own) return own;
-    try { const k = JSON.parse(env('SUPABASE_SECRET_KEYS') ?? '{}').default; if (k) return k; } catch { /* 用舊 key */ }
+    try { const k = JSON.parse(env('SUPABASE_SECRET_KEYS') ?? '{}').default; if (k) return k; } catch { /* 用旧 key */ }
     return env('SUPABASE_SERVICE_ROLE_KEY') ?? '';
   };
   const h = () => {
-    const k = key(); // 新式 sb_secret_ key 只放 apikey；舊式 JWT 也要放 Authorization
+    const k = key(); // 新式 sb_secret_ key 只放 apikey；旧式 JWT 也要放 Authorization
     return k.startsWith('sb_') ? { apikey: k } : { apikey: k, authorization: `Bearer ${k}` };
   };
   return {
@@ -31,7 +31,7 @@ export const supabaseStore = (bucket: string): Store => {
   };
 };
 
-/** 第二備份位置：任何 S3 相容儲存（Cloudflare R2、Backblaze B2、AWS S3）。未設定時回傳 null。 */
+/** 第二备份位置：任何 S3 相容保存（Cloudflare R2、Backblaze B2、AWS S3）。未设定时回传 null。 */
 export const s3Store = (): Store | null => {
   const endpoint = env('S3_ENDPOINT'), bucket = env('S3_BUCKET'), id = env('S3_ACCESS_KEY_ID'), secret = env('S3_SECRET_ACCESS_KEY');
   if (!endpoint || !bucket || !id || !secret) return null;

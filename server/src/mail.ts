@@ -1,7 +1,7 @@
 import { ApiError, env, isProd } from './core.ts';
 
 export interface Mail { to: string; subject: string; text: string }
-/** 只在開發／測試環境使用：Email 不寄出，存在這裡讓測試讀取。 */
+/** 只在开发／测试环境使用：Email 不寄出，存在这里让测试读取。 */
 export const outbox: Mail[] = [];
 const captured = () => !isProd() && env('EMAIL_MODE') === 'capture';
 export const emailReady = () => captured() || !!(env('RESEND_API_KEY') && env('EMAIL_FROM'));
@@ -18,20 +18,12 @@ export async function send(m: Mail) {
 
 const block = (zh: string, ms: string, en: string, link: string) => `${zh}\n${ms}\n${en}\n\n${link}\n\nROOMA MANAGE`;
 export const mails = {
-  verify: (link: string) => ({ subject: 'ROOMA MANAGE — 驗證 Email / Sahkan e-mel / Verify email', text: block(
-    '請按以下連結驗證 Email 並設定密碼。連結 24 小時內有效，只能使用一次。',
-    'Tekan pautan ini untuk mengesahkan e-mel dan menetapkan kata laluan. Sah 24 jam, sekali guna sahaja.',
-    'Open this link to verify your email and set a password. Valid for 24 hours, one use only.', link) }),
-  exists: (link: string) => ({ subject: 'ROOMA MANAGE — 你已有帳戶 / Akaun sudah wujud / You already have an account', text: block(
-    '這個 Email 已經有帳戶，不需要重新註冊。忘記密碼請按以下連結重設（1 小時內有效，只能使用一次）。',
-    'E-mel ini sudah mempunyai akaun. Tekan pautan ini untuk menetapkan semula kata laluan (sah 1 jam, sekali guna).',
-    'This email already has an account. Open this link to reset your password (valid for 1 hour, one use only).', link) }),
-  reset: (link: string) => ({ subject: 'ROOMA MANAGE — 重設密碼 / Tetapkan semula kata laluan / Reset password', text: block(
-    '請按以下連結重設密碼。連結 1 小時內有效，只能使用一次。如果不是你要求的，不用理會。',
+  reset: (link: string) => ({ subject: 'ROOMA MANAGE — 重设密码 / Tetapkan semula kata laluan / Reset password', text: block(
+    '请按以下链接重设密码。链接 1 小时内有效，只能使用一次。如果不是你要求的，不用理会。',
     'Tekan pautan ini untuk menetapkan semula kata laluan. Sah 1 jam, sekali guna. Abaikan jika bukan anda yang minta.',
     'Open this link to reset your password. Valid for 1 hour, one use only. Ignore this if you did not ask for it.', link) }),
-  invite: (link: string) => ({ subject: 'ROOMA MANAGE — 帳戶邀請 / Jemputan akaun / Account invitation', text: block(
-    '你獲邀使用 ROOMA MANAGE。請按以下連結設定密碼。連結 72 小時內有效，只能使用一次。',
+  invite: (link: string) => ({ subject: 'ROOMA MANAGE — 账户邀请 / Jemputan akaun / Account invitation', text: block(
+    '你获邀使用 ROOMA MANAGE。请按以下链接设定密码。链接 72 小时内有效，只能使用一次。',
     'Anda dijemput menggunakan ROOMA MANAGE. Tekan pautan ini untuk menetapkan kata laluan. Sah 72 jam, sekali guna.',
     'You are invited to ROOMA MANAGE. Open this link to set your password. Valid for 72 hours, one use only.', link) }),
 };

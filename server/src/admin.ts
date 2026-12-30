@@ -6,7 +6,7 @@ import { emailReady } from './mail.ts';
 
 export const admin = new Hono();
 
-// ───────── 首頁：每個角色的待處理事項 ─────────
+// ───────── 首页：每个角色的待处理事项 ─────────
 admin.get('/dashboard', async c => {
   const u = me(c), t = db();
   if (u.role === 'owner') {
@@ -27,6 +27,11 @@ admin.get('/dashboard', async c => {
     return c.json({ jobs });
   }
   const [n] = await t`select
+    (select count(*)::int from units where active) units,
+    (select count(distinct p.unit_id)::int from service_periods p where p.status = 'active' and today() between p.start_date and p.end_date) in_service,
+    (select count(*)::int from tickets where status in ('new','to_schedule','scheduled','in_progress','pending_review','returned')) open_tickets,
+    (select count(*)::int from tickets where scheduled_date = today() and status in ('scheduled','in_progress')) today_visits,
+    (select coalesce(sum(total_sen), 0)::int from bills where status in ('awaiting_payment','payment_review')) unpaid_sen,
     (select count(*)::int from users where status = 'pending') pending_users,
     (select count(*)::int from tickets where status = 'new') new_tickets,
     (select count(*)::int from tickets where status = 'to_schedule') to_schedule,
@@ -43,7 +48,7 @@ admin.get('/dashboard', async c => {
     email_ready: emailReady(), second_location: !!secondStore(), split_set: !!(await setting(t, 'labor_split')), bank_set: !!(await setting(t, 'bank_details')) });
 });
 
-// ───────── 設定 ─────────
+// ───────── 设定 ─────────
 const NUM = ['material_threshold_sen', 'no_access_sen', 'late_fee_sen', 'warranty_months', 'warranty_free_visits', 'bill_due_days'], TXT = ['bank_details', 'company_phone'];
 admin.get('/settings', need('admin'), async c => c.json(Object.fromEntries((await db()`select key, value from settings where key <> 'labor_split'`).map(r => [r.key, r.value]))));
 admin.patch('/settings', need('admin'), async c => {
@@ -60,14 +65,14 @@ admin.patch('/settings', need('admin'), async c => {
   return c.json({ ok: true });
 });
 
-// ───────── 操作紀錄 ─────────
+// ───────── 操作纪录 ─────────
 admin.get('/audit', need('admin'), async c => {
   const t = db(), before = Number(c.req.query('before')) || null, q = (c.req.query('q') ?? '').slice(0, 60), like = '%' + q.replace(/[%_\\]/g, '\\$&') + '%';
   return c.json(await t`select * from audit_logs where true ${before ? t`and id < ${before}` : t``}
     ${q ? t`and (action ilike ${like} or actor_name ilike ${like} or object_id = ${q} or after::text ilike ${like} or reason ilike ${like})` : t``} order by id desc limit 50`);
 });
 
-// ───────── 備份與還原 ─────────
+// ───────── 备份与还原 ─────────
 admin.use('/backups/*', need('admin')); admin.use('/backups', need('admin'));
 admin.get('/backups', async c => {
   const [f] = await db()`select count(*)::int total, count(backed_up_at)::int copied, count(secondary_at)::int second_copied from files`;
@@ -98,7 +103,7 @@ admin.post('/backups/import', async c => {
   await audit(db(), c, 'backup_imported', 'backup', b.id, null, { sha256: hash });
   return c.json({ id: b.id });
 });
-/** 還原會覆蓋所有業務資料：必須重新輸入自己的密碼和原因 */
+/** 还原会覆盖所有业务资料：必须重新输入自己的密码和原因 */
 admin.post('/backups/:id/restore', async c => {
   const b = await body(c), u = me(c), k = 'restore:' + u.id;
   await hit(k, 5, 15);

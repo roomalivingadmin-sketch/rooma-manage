@@ -1,4 +1,4 @@
-// 只供本機開發：照片存在 .dev-storage，不連 Supabase
+// 只供本机开发：照片存在 .dev-storage，不连 Supabase
 import { serve } from '@hono/node-server';
 import { mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';

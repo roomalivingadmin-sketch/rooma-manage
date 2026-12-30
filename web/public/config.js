@@ -1,2 +1,2 @@
-// 後端 API 網址（不是秘密）。本機開發時留空，由 vite 轉到本機 API。
+// 后端 API 网址（不是秘密）。本机开发时留空，由 vite 转到本机 API。
 window.ROOMA_API = location.hostname === 'localhost' ? '' : 'https://umrsafvsnnraxfagksee.supabase.co/functions/v1/api';

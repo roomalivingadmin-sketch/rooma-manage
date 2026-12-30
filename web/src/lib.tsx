@@ -1,14 +1,14 @@
 import { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react';
 import type { FormEvent, ReactNode } from 'react';
 
-// ───────── 語言 ─────────
+// ───────── 语言 ─────────
 export type Lang = 'zh' | 'ms' | 'en';
 const mem: Record<string, string> = {};
 export const keep = { get: (k: string) => { try { return localStorage.getItem(k); } catch { return mem[k] ?? null; } }, set: (k: string, v: string | null) => { try { v == null ? localStorage.removeItem(k) : localStorage.setItem(k, v); } catch { v == null ? delete mem[k] : (mem[k] = v); } } };
 export const state = { lang: (keep.get('rm-lang') as Lang) || 'zh', token: keep.get('rm-session') };
-/** L(中文, 馬來文, 英文) */
+/** L(中文, 马来文, 英文) */
 export const L = (zh: string, ms: string, en: string) => (state.lang === 'zh' ? zh : state.lang === 'ms' ? ms : en);
-export const setLang = (l: Lang) => { state.lang = l; keep.set('rm-lang', l); document.documentElement.lang = l === 'zh' ? 'zh-Hant' : l; };
+export const setLang = (l: Lang) => { state.lang = l; keep.set('rm-lang', l); document.documentElement.lang = l === 'zh' ? 'zh-Hans' : l; };
 export const theme = { get: () => keep.get('rm-theme') ?? (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'), set: (t: string) => { keep.set('rm-theme', t); document.documentElement.dataset.theme = t; } };
 
 // ───────── API ─────────
@@ -28,33 +28,33 @@ export const setToken = (t: string | null) => { state.token = t; keep.set('rm-se
 
 export const errText = (e: any): string => {
   const i = e?.info ?? {}, m: Record<string, string> = {
-    network: L('連不上網絡，請再試。', 'Tiada sambungan. Cuba lagi.', 'No connection. Try again.'),
-    login_failed: L('Email 或密碼不正確。', 'E-mel atau kata laluan salah.', 'Wrong email or password.'),
-    login_required: L('請重新登入。', 'Sila log masuk semula.', 'Please log in again.'),
-    account_disabled: L('帳戶已停用，請聯絡管理員。', 'Akaun dinyahaktifkan. Hubungi admin.', 'Account disabled. Contact the admin.'),
-    account_pending: L('帳戶還在等待審核。', 'Akaun menunggu kelulusan.', 'Account is awaiting approval.'),
-    too_many_attempts: L('嘗試太多次，請等 15 分鐘至 1 小時後再試。', 'Terlalu banyak cubaan. Cuba lagi kemudian.', 'Too many attempts. Try again later.'),
-    email_not_configured: L('系統還未接通 Email，暫時不能寄出。請聯絡管理員。', 'E-mel belum disediakan. Hubungi admin.', 'Email is not set up yet. Contact the admin.'),
-    email_failed: L('Email 寄不出，請稍後再試。', 'E-mel gagal dihantar. Cuba lagi.', 'Email could not be sent. Try again later.'),
-    link_invalid: L('連結已用過或過期，請重新索取。', 'Pautan telah digunakan atau tamat tempoh. Minta yang baharu.', 'This link was used or has expired. Request a new one.'),
-    password_weak: L('密碼最少 10 個字符。', 'Kata laluan mesti sekurang-kurangnya 10 aksara.', 'Password needs at least 10 characters.'),
-    password_wrong: L('你的密碼不正確。', 'Kata laluan anda salah.', 'Your password is wrong.'),
-    referral_not_found: L('找不到這個介紹碼。請檢查，或留空。', 'Kod rujukan tidak dijumpai. Semak atau kosongkan.', 'Referral code not found. Check it or leave it blank.'),
-    email_exists: L('這個 Email 已有帳戶，請用忘記密碼。', 'E-mel ini sudah ada akaun. Guna lupa kata laluan.', 'This email already has an account. Use forgot password.'),
-    photo_required: L('請先加照片。', 'Sila tambah gambar dahulu.', 'Add a photo first.'), receipt_required: L('請先加轉帳收據。', 'Sila tambah resit dahulu.', 'Add the receipt first.'),
-    file_type: L('只接受 JPG、PNG、WebP 照片；收據也可用 PDF。', 'Hanya JPG, PNG, WebP; resit boleh PDF.', 'Only JPG, PNG, WebP; receipts can be PDF.'), file_too_large: L('檔案太大，最多 10 MB。', 'Fail terlalu besar, maksimum 10 MB.', 'File too large, 10 MB maximum.'),
-    start_in_past: L('開始日期不能早過今天。', 'Tarikh mula tidak boleh sebelum hari ini.', 'Start date cannot be before today.'),
-    period_unpaid: L('這個單位還有未付款的配套帳單，請先處理。', 'Unit ini ada bil pelan belum dibayar.', 'This unit has an unpaid plan bill. Settle it first.'), period_overlap: L('日期和現有服務期重疊。', 'Tarikh bertindih dengan tempoh sedia ada.', 'Dates overlap the current service period.'),
-    no_active_period: L('這個單位沒有生效中的服務期。', 'Unit ini tiada tempoh perkhidmatan aktif.', 'This unit has no active service period.'), reward_used: L('這個獎勵已用過或已失效。', 'Ganjaran ini telah digunakan atau dibatalkan.', 'This reward was used or cancelled.'),
-    wrong_status: L('狀態已改變，請重新整理後再試。', 'Status telah berubah. Muat semula.', 'The status has changed. Refresh and try again.'), already_taken: L('這張工單已被接手或已改變。', 'Kerja ini telah diambil.', 'This job was already taken.'),
-    quote_pending: L('屋主還未同意報價，不能施工。', 'Pemilik belum bersetuju dengan sebut harga.', 'The owner has not agreed to the quote yet.'), material_consent_required: L('材料費超過上限，屋主同意後才能繼續。', 'Kos bahan melebihi had. Perlu persetujuan pemilik.', 'Material cost is over the limit. The owner must agree first.'),
-    items_required: L('請先填維修項目。', 'Isi item pembaikan dahulu.', 'Fill in the repair items first.'), not_verified: L('管理員核對後才能開帳單。', 'Perlu disahkan sebelum bil dibuat.', 'Must be verified before billing.'), nothing_to_bill: L('沒有可收費的項目。', 'Tiada item untuk dibilkan.', 'Nothing to bill.'), already_billed: L('已經開過帳單。', 'Bil sudah dibuat.', 'Already billed.'),
-    warranty_limit: L('免費返修已用完，請另開收費報修。', 'Lawatan percuma telah habis. Buat laporan berbayar.', 'Free return visits are used up. Make a new paid report.'), warranty_expired: L('保固期已過。', 'Tempoh jaminan tamat.', 'The warranty has expired.'), warranty_open: L('上一次返修還未完成。', 'Lawatan semula sebelum ini belum selesai.', 'The last return visit is not finished yet.'), warranty_no_charge: L('保固返修不收費，不用填收費項目。', 'Jaminan percuma, tiada caj.', 'Warranty visits are free. No items needed.'),
-    amount_mismatch: L('到款金額和帳單總額不同，請退回並聯絡屋主。', 'Jumlah tidak sama dengan bil.', 'The amount does not match the bill total.'), payout_paid: L('這張帳單的工錢已付給員工，請先到收支沖銷那筆工錢。', 'Upah telah dibayar. Batalkan dahulu di kewangan.', 'Staff labour was already paid out. Reverse that entry first.'), reverse_from_bill: L('這筆來自帳單，請到帳單頁沖銷到款。', 'Batalkan dari halaman bil.', 'Reverse this from the bill page.'),
-    stop_started: L(`${i.no ?? ''} 已開始施工，不能移出行程。`, `${i.no ?? ''} telah bermula, tidak boleh dikeluarkan.`, `${i.no ?? ''} has started and cannot be removed.`), split_total: L('比例加起來必須是 100%。', 'Jumlah mesti 100%.', 'Shares must add up to 100%.'), code_exists: L('編號已存在。', 'Kod sudah wujud.', 'Code already exists.'), staff_in_split: L('這位員工還在工錢分配規則內，請先改規則。', 'Staf ini masih dalam peraturan pembahagian.', 'This person is still in the split rule. Change it first.'),
-    backup_damaged: L('備份檔損壞，沒有還原。', 'Sandaran rosak. Tiada pemulihan dibuat.', 'Backup is damaged. Nothing was restored.'), backup_invalid: L('這不是有效的 ROOMA MANAGE 備份檔。', 'Fail sandaran tidak sah.', 'Not a valid ROOMA MANAGE backup file.'), not_found: L('找不到資料。', 'Tidak dijumpai.', 'Not found.'), forbidden: L('沒有權限。', 'Tiada kebenaran.', 'No permission.'),
-    field_required: L('還有必填的資料未填。', 'Ada maklumat wajib belum diisi.', 'A required field is missing.'), field_invalid: L('有資料格式不正確。', 'Ada maklumat tidak sah.', 'A field is not valid.') };
-  return m[e?.code] ?? L('出錯了，請再試。', 'Ralat. Cuba lagi.', 'Something went wrong. Try again.') + (e?.code && e.code !== 'server_error' ? ` (${e.code})` : '');
+    network: L('连不上网络，请再试。', 'Tiada sambungan. Cuba lagi.', 'No connection. Try again.'),
+    login_failed: L('Email 或密码不正确。', 'E-mel atau kata laluan salah.', 'Wrong email or password.'),
+    login_required: L('请重新登入。', 'Sila log masuk semula.', 'Please log in again.'),
+    account_disabled: L('账户已停用，请联络管理员。', 'Akaun dinyahaktifkan. Hubungi admin.', 'Account disabled. Contact the admin.'),
+    account_pending: L('账户还在等待审核。', 'Akaun menunggu kelulusan.', 'Account is awaiting approval.'),
+    too_many_attempts: L('尝试太多次，请等 15 分钟至 1 小时后再试。', 'Terlalu banyak cubaan. Cuba lagi kemudian.', 'Too many attempts. Try again later.'),
+    email_not_configured: L('系统还不能寄 Email。请向 ROOMA 管理员索取密码重设链接。', 'E-mel belum tersedia. Minta pautan tetapan semula daripada admin ROOMA.', 'Email is not available yet. Ask the ROOMA admin for a password reset link.'),
+    email_failed: L('Email 寄不出，请稍后再试。', 'E-mel gagal dihantar. Cuba lagi.', 'Email could not be sent. Try again later.'),
+    link_invalid: L('链接已用过或过期，请重新索取。', 'Pautan telah digunakan atau tamat tempoh. Minta yang baharu.', 'This link was used or has expired. Request a new one.'),
+    password_weak: L('密码最少 10 个字。', 'Kata laluan mesti sekurang-kurangnya 10 aksara.', 'Password needs at least 10 characters.'),
+    password_wrong: L('你的密码不正确。', 'Kata laluan anda salah.', 'Your password is wrong.'),
+    referral_not_found: L('找不到这个介绍码。请检查，或留空。', 'Kod rujukan tidak dijumpai. Semak atau kosongkan.', 'Referral code not found. Check it or leave it blank.'),
+    email_exists: L('这个 Email 已有账户，请直接登入，或向管理员索取密码重设链接。', 'E-mel ini sudah ada akaun. Log masuk atau minta admin tetapkan semula.', 'This email already has an account. Log in, or ask the admin for a reset link.'),
+    photo_required: L('请先加照片。', 'Sila tambah gambar dahulu.', 'Add a photo first.'), receipt_required: L('请先加转账收据。', 'Sila tambah resit dahulu.', 'Add the receipt first.'),
+    file_type: L('只接受 JPG、PNG、WebP 照片；收据也可用 PDF。', 'Hanya JPG, PNG, WebP; resit boleh PDF.', 'Only JPG, PNG, WebP; receipts can be PDF.'), file_too_large: L('档案太大，最多 10 MB。', 'Fail terlalu besar, maksimum 10 MB.', 'File too large, 10 MB maximum.'),
+    start_in_past: L('开始日期不能早过今天。', 'Tarikh mula tidak boleh sebelum hari ini.', 'Start date cannot be before today.'),
+    period_unpaid: L('这个单位还有未付款的配套账单，请先处理。', 'Unit ini ada bil pelan belum dibayar.', 'This unit has an unpaid plan bill. Settle it first.'), period_overlap: L('日期和现有服务期重叠。', 'Tarikh bertindih dengan tempoh sedia ada.', 'Dates overlap the current service period.'),
+    no_active_period: L('这个单位没有生效中的服务期。', 'Unit ini tiada tempoh perkhidmatan aktif.', 'This unit has no active service period.'), reward_used: L('这个奖励已用过或已失效。', 'Ganjaran ini telah digunakan atau dibatalkan.', 'This reward was used or cancelled.'),
+    wrong_status: L('状态已改变，请刷新后再试。', 'Status telah berubah. Muat semula.', 'The status has changed. Refresh and try again.'), already_taken: L('这张工单已被接手或已改变。', 'Kerja ini telah diambil.', 'This job was already taken.'),
+    quote_pending: L('屋主还未同意报价，不能施工。', 'Pemilik belum bersetuju dengan sebut harga.', 'The owner has not agreed to the quote yet.'), material_consent_required: L('材料费超过上限，屋主同意后才能继续。', 'Kos bahan melebihi had. Perlu persetujuan pemilik.', 'Material cost is over the limit. The owner must agree first.'),
+    items_required: L('请先填维修项目。', 'Isi item pembaikan dahulu.', 'Fill in the repair items first.'), not_verified: L('管理员核对后才能开账单。', 'Perlu disahkan sebelum bil dibuat.', 'Must be verified before billing.'), nothing_to_bill: L('没有可收费的项目。', 'Tiada item untuk dibilkan.', 'Nothing to bill.'), already_billed: L('已经开过账单。', 'Bil sudah dibuat.', 'Already billed.'),
+    warranty_limit: L('免费返修已用完，请另开收费报修。', 'Lawatan percuma telah habis. Buat laporan berbayar.', 'Free return visits are used up. Make a new paid report.'), warranty_expired: L('保固期已过。', 'Tempoh jaminan tamat.', 'The warranty has expired.'), warranty_open: L('上一次返修还未完成。', 'Lawatan semula sebelum ini belum selesai.', 'The last return visit is not finished yet.'), warranty_no_charge: L('保固返修不收费，不用填收费项目。', 'Jaminan percuma, tiada caj.', 'Warranty visits are free. No items needed.'),
+    amount_mismatch: L('到款金额和账单总额不同，请退回并联络屋主。', 'Jumlah tidak sama dengan bil.', 'The amount does not match the bill total.'), payout_paid: L('这张账单的工钱已付给员工，请先到收支冲销那笔工钱。', 'Upah telah dibayar. Batalkan dahulu di kewangan.', 'Staff labour was already paid out. Reverse that entry first.'), reverse_from_bill: L('这笔来自账单，请到账单页冲销到款。', 'Batalkan dari halaman bil.', 'Reverse this from the bill page.'),
+    stop_started: L(`${i.no ?? ''} 已开始施工，不能移出行程。`, `${i.no ?? ''} telah bermula, tidak boleh dikeluarkan.`, `${i.no ?? ''} has started and cannot be removed.`), split_total: L('比例加起来必须是 100%。', 'Jumlah mesti 100%.', 'Shares must add up to 100%.'), code_exists: L('编号已存在。', 'Kod sudah wujud.', 'Code already exists.'), staff_in_split: L('这位员工还在工钱分配规则内，请先改规则。', 'Staf ini masih dalam peraturan pembahagian.', 'This person is still in the split rule. Change it first.'),
+    backup_damaged: L('备份档损坏，没有还原。', 'Sandaran rosak. Tiada pemulihan dibuat.', 'Backup is damaged. Nothing was restored.'), backup_invalid: L('这不是有效的 ROOMA MANAGE 备份档。', 'Fail sandaran tidak sah.', 'Not a valid ROOMA MANAGE backup file.'), not_found: L('找不到资料。', 'Tidak dijumpai.', 'Not found.'), forbidden: L('没有权限。', 'Tiada kebenaran.', 'No permission.'),
+    field_required: L('还有必填的资料未填。', 'Ada maklumat wajib belum diisi.', 'A required field is missing.'), field_invalid: L('有资料格式不正确。', 'Ada maklumat tidak sah.', 'A field is not valid.') };
+  return m[e?.code] ?? L('出错了，请再试。', 'Ralat. Cuba lagi.', 'Something went wrong. Try again.') + (e?.code && e.code !== 'server_error' ? ` (${e.code})` : '');
 };
 
 export function useGet<T = any>(path: string | null): [T | null, () => void, any] {
@@ -75,7 +75,7 @@ export const dmy = (s?: string | null) => { if (!s) return '—'; const d = s.le
 const myt = (s: string) => new Date(new Date(s).getTime() + 8 * 3600e3).toISOString();
 export const dt = (s?: string | null) => (s ? `${dmy(s)} ${myt(s).slice(11, 16)}` : '—');
 export const today = (add = 0) => new Date(Date.now() + 8 * 3600e3 + add * 864e5).toISOString().slice(0, 10);
-/** 「12.5」→ 1250 仙；格式不對回傳 null。不經浮點乘法。 */
+/** 「12.5」→ 1250 仙；格式不对回传 null。不经浮点乘法。 */
 export const toSen = (s: string): number | null => { const m = /^(\d{1,7})(?:\.(\d{1,2}))?$/.exec(s.trim().replace(/,/g, '')); return m ? Number(m[1]) * 100 + Number((m[2] ?? '').padEnd(2, '0')) : null; };
 export const wa = (phone: string, text: string) => { let p = phone.replace(/\D/g, ''); if (p.startsWith('0')) p = '6' + p; return `https://wa.me/${p}?text=${encodeURIComponent(text)}`; };
 export const gmap = (x: { lat?: number | null; lng?: number | null; address: string }) => `https://www.google.com/maps/dir/?api=1&destination=${encodeURIComponent(x.lat != null ? `${x.lat},${x.lng}` : x.address)}`;
@@ -84,32 +84,32 @@ export const parsePlace = (s: string): { lat: number; lng: number } | null => {
   const m = /!3d(-?\d+\.\d+)!4d(-?\d+\.\d+)/.exec(s) ?? /@(-?\d+\.\d+),(-?\d+\.\d+)/.exec(s) ?? /[?&](?:q|query|destination)=(-?\d+\.\d+)(?:,|%2C)(-?\d+\.\d+)/i.exec(s) ?? /^\s*(-?\d+\.\d+)\s*,\s*(-?\d+\.\d+)\s*$/.exec(s);
   return m && Math.abs(+m[1]) <= 90 && Math.abs(+m[2]) <= 180 ? { lat: +m[1], lng: +m[2] } : null;
 };
-export const planName = (c: string | null | undefined) => ({ M12: L('一年', 'Setahun', '1 year'), M6: L('六個月', '6 bulan', '6 months'), M3: L('三個月', '3 bulan', '3 months'), M1: L('一個月', '1 bulan', '1 month') } as any)[c ?? ''] ?? '';
+export const planName = (c: string | null | undefined) => ({ M12: L('一年', 'Setahun', '1 year'), M6: L('六个月', '6 bulan', '6 months'), M3: L('三个月', '3 bulan', '3 months'), M1: L('一个月', '1 bulan', '1 month') } as any)[c ?? ''] ?? '';
 export const itemName = (i: any) => (state.lang === 'ms' ? i.name_ms : state.lang === 'en' ? i.name_en : i.name_zh) || i.name || i.name_zh;
 
 const TS: Record<string, [string, string, string, string]> = {
-  new: ['新報修', 'Baharu', 'New', 'blue'], to_schedule: ['待安排', 'Menunggu jadual', 'To schedule', 'amber'], scheduled: ['已安排', 'Dijadualkan', 'Scheduled', 'blue'], in_progress: ['處理中', 'Dalam kerja', 'In progress', 'blue'],
-  pending_review: ['待管理員核對', 'Menunggu semakan', 'Awaiting check', 'amber'], completed: ['已完成', 'Siap', 'Completed', 'green'], awaiting_payment: ['待付款', 'Menunggu bayaran', 'Awaiting payment', 'amber'], payment_review: ['待核對', 'Semakan bayaran', 'Checking payment', 'amber'],
-  paid: ['已付款', 'Dibayar', 'Paid', 'green'], returned: ['退回補資料', 'Perlu dilengkapkan', 'More info needed', 'red'], cancelled: ['取消', 'Dibatalkan', 'Cancelled', ''], void: ['已作廢', 'Terbatal', 'Void', ''] };
+  new: ['新报修', 'Baharu', 'New', 'blue'], to_schedule: ['待安排', 'Menunggu jadual', 'To schedule', 'amber'], scheduled: ['已安排', 'Dijadualkan', 'Scheduled', 'blue'], in_progress: ['处理中', 'Dalam kerja', 'In progress', 'blue'],
+  pending_review: ['待管理员核对', 'Menunggu semakan', 'Awaiting check', 'amber'], completed: ['已完成', 'Siap', 'Completed', 'green'], awaiting_payment: ['待付款', 'Menunggu bayaran', 'Awaiting payment', 'amber'], payment_review: ['待核对', 'Semakan bayaran', 'Checking payment', 'amber'],
+  paid: ['已付款', 'Dibayar', 'Paid', 'green'], returned: ['退回补资料', 'Perlu dilengkapkan', 'More info needed', 'red'], cancelled: ['取消', 'Dibatalkan', 'Cancelled', ''], void: ['已作废', 'Terbatal', 'Void', ''] };
 export const Status = ({ s }: { s: string }) => { const x = TS[s] ?? [s, s, s, '']; return <span className={'chip ' + x[3]}>{L(x[0], x[1], x[2])}</span>; };
 export const statusText = (s: string) => L(...((TS[s] ?? [s, s, s]).slice(0, 3) as [string, string, string]));
 export const TSTATUS = ['new', 'to_schedule', 'scheduled', 'in_progress', 'pending_review', 'completed', 'awaiting_payment', 'payment_review', 'paid', 'returned', 'cancelled'];
 
-// ───────── 介面元件 ─────────
+// ───────── 界面元件 ─────────
 export const Ctx = createContext<{ me: any; reload: () => void; toast: (s: string) => void }>(null as any);
 export const useMe = () => useContext(Ctx);
 export const go = (h: string) => { location.hash = h; };
 
 export function Field({ label, hint, children }: { label: string; hint?: string; children: ReactNode }) { return <label className="f"><span>{label}</span>{children}{hint && <small>{hint}</small>}</label>; }
-export const Load = ({ e }: { e?: any }) => (e ? <div className="note red">{errText(e)}</div> : <p className="mute">{L('載入中…', 'Memuatkan…', 'Loading…')}</p>);
+export const Load = ({ e }: { e?: any }) => (e ? <div className="note red">{errText(e)}</div> : <p className="mute">{L('加载中…', 'Memuatkan…', 'Loading…')}</p>);
 export const Empty = ({ children }: { children: ReactNode }) => <div className="card mute">{children}</div>;
 
-/** 表單：送出期間鎖住按鈕，錯誤顯示在表單內 */
+/** 表单：送出期间锁住按钮，错误显示在表单内 */
 export function Form({ onSubmit, submit, children, danger }: { onSubmit: () => Promise<any>; submit: string; children?: ReactNode; danger?: boolean }) {
   const [busy, setBusy] = useState(false), [err, setErr] = useState('');
   return <form onSubmit={async (e: FormEvent) => { e.preventDefault(); if (busy) return; setBusy(true); setErr(''); try { await onSubmit(); } catch (x: any) { setErr(errText(x)); } finally { setBusy(false); } }}>
     {children}{err && <div className="note red" role="alert">{err}</div>}
-    <button className={'btn ' + (danger ? 'danger' : 'pri')} disabled={busy}>{busy ? L('請稍候…', 'Sila tunggu…', 'Please wait…') : submit}</button></form>;
+    <button className={'btn ' + (danger ? 'danger' : 'pri')} disabled={busy}>{busy ? L('请稍候…', 'Sila tunggu…', 'Please wait…') : submit}</button></form>;
 }
 export function Act({ children, run, cls = '', done }: { children: ReactNode; run: () => Promise<any>; cls?: string; done?: string }) {
   const [busy, setBusy] = useState(false), { toast } = useMe();
@@ -118,9 +118,9 @@ export function Act({ children, run, cls = '', done }: { children: ReactNode; ru
 export function Modal({ title, close, children, big }: { title?: string; close: () => void; children: ReactNode; big?: boolean }) {
   const r = useRef<HTMLDialogElement>(null);
   useEffect(() => { const d = r.current; d?.showModal(); return () => d?.close(); }, []);
-  return <dialog ref={r} className={big ? 'big' : ''} onCancel={e => { e.preventDefault(); close(); }}><div className="row sp" style={{ marginBottom: '.7rem' }}><h2 style={{ margin: 0 }}>{title}</h2><button type="button" className="btn sm" onClick={close}>{L('關閉', 'Tutup', 'Close')}</button></div>{children}</dialog>;
+  return <dialog ref={r} className={big ? 'big' : ''} onCancel={e => { e.preventDefault(); close(); }}><div className="row sp" style={{ marginBottom: '.7rem' }}><h2 style={{ margin: 0 }}>{title}</h2><button type="button" className="btn sm" onClick={close}>{L('关闭', 'Tutup', 'Close')}</button></div>{children}</dialog>;
 }
-/** 開啟對話框的按鈕 */
+/** 开启对话框的按钮 */
 export function Pop({ label, title, cls = '', children }: { label: ReactNode; title?: string; cls?: string; children: (close: () => void) => ReactNode }) {
   const [on, set] = useState(false);
   return <><button type="button" className={'btn ' + cls} onClick={() => set(true)}>{label}</button>{on && <Modal title={title ?? String(label)} close={() => set(false)}>{children(() => set(false))}</Modal>}</>;
@@ -139,7 +139,7 @@ export function Photo({ id, pdf }: { id: string; pdf?: boolean }) {
 }
 export const Photos = ({ files }: { files: any[] }) => <div className="photos">{files.map(f => <Photo key={f.id} id={f.id} pdf={f.mime === 'application/pdf'} />)}</div>;
 
-/** 上載前縮小照片；重新編碼同時移除照片內的 GPS 位置 */
+/** 上传前缩小照片；重新编码同时移除照片内的 GPS 位置 */
 async function shrink(f: File): Promise<Blob> {
   if (f.type === 'application/pdf') return f;
   try {
@@ -152,8 +152,8 @@ export function Upload({ kind, ids, set, label, pdf }: { kind: string; ids: stri
   const [busy, setBusy] = useState(0), [err, setErr] = useState('');
   const max = kind === 'receipt' ? 3 : 10;
   return <div style={{ marginBottom: '.8rem' }}><div className="b" style={{ fontSize: '.95rem' }}>{label}</div>
-    <div className="photos">{ids.map(i => <span className="ph" key={i}><Photo id={i} /><button type="button" className="x" aria-label={L('移除', 'Buang', 'Remove')} onClick={() => set(x => x.filter(y => y !== i))}>×</button></span>)}{busy > 0 && <span className="ph">{L('上載中…', 'Memuat naik…', 'Uploading…')}</span>}</div>
-    <label className="btn sm pick" aria-disabled={busy > 0 || ids.length >= max}>{kind === 'receipt' ? L('選收據', 'Pilih resit', 'Choose receipt') : L('拍照或選照片', 'Ambil / pilih gambar', 'Take or choose photos')}<input type="file" multiple disabled={busy > 0 || ids.length >= max} accept={'image/*' + (pdf ? ',application/pdf' : '')} onChange={async e => {
+    <div className="photos">{ids.map(i => <span className="ph" key={i}><Photo id={i} /><button type="button" className="x" aria-label={L('移除', 'Buang', 'Remove')} onClick={() => set(x => x.filter(y => y !== i))}>×</button></span>)}{busy > 0 && <span className="ph">{L('上传中…', 'Memuat naik…', 'Uploading…')}</span>}</div>
+    <label className="btn sm pick" aria-disabled={busy > 0 || ids.length >= max}>{kind === 'receipt' ? L('选收据', 'Pilih resit', 'Choose receipt') : L('拍照或选照片', 'Ambil / pilih gambar', 'Take or choose photos')}<input type="file" multiple disabled={busy > 0 || ids.length >= max} accept={'image/*' + (pdf ? ',application/pdf' : '')} onChange={async e => {
       const el = e.target, fs = [...(el.files ?? [])].slice(0, max - ids.length); setErr(''); setBusy(fs.length);
       for (const f of fs) { try { const r = await (await raw('POST', '/files?kind=' + kind, await shrink(f))).json(); set(x => [...x, r.id]); } catch (x) { setErr(errText(x)); } setBusy(n => n - 1); }
       el.value = '';

@@ -1,62 +1,62 @@
 # ROOMA MANAGE
 
-出租房屋管理與維修系統。屋主、師傅、管理員用各自帳戶登入，手機和電腦共用同一份雲端資料。
+出租房屋管理与维修系统。屋主、师傅、管理员用各自账户登入，手机和电脑共用同一份云端资料。
 
-- [部署步驟](docs/DEPLOY.md)
-- [管理員操作手冊](docs/ADMIN_MANUAL.md)
-- [備份與故障還原](docs/RECOVERY.md)
-- [驗收和測試結果](docs/ACCEPTANCE.md)
+- [部署步骤](docs/DEPLOY.md)
+- [管理员操作手册](docs/ADMIN_MANUAL.md)
+- [备份与故障还原](docs/RECOVERY.md)
+- [验收和测试结果](docs/ACCEPTANCE.md)
 
-## 架構
+## 架构
 
-| 層 | 做法 | 位置 |
+| 层 | 做法 | 位置 |
 |---|---|---|
-| 網頁 | React，中文／馬來文／英文，淺色／深色 | `web/` |
-| API | Supabase Edge Function（函數名 `api`） | `server/src/` → 打包到 `supabase/functions/api/index.js` |
-| 資料庫 | PostgreSQL，schema `rooma`（不公開） | `supabase/migrations/` |
-| 照片、收據 | Supabase Storage 私有空間 `rooma-files` | `server/src/storage.ts` |
-| 備份 | 私有空間 `rooma-backup`；可加第二位置（S3 相容） | `server/src/backup.ts` |
+| 网页 | React，中文／马来文／英文，浅色／深色 | `web/` |
+| API | Supabase Edge Function（函数名 `api`） | `server/src/` → 打包到 `supabase/functions/api/index.js` |
+| 资料库 | PostgreSQL，schema `rooma`（不公开） | `supabase/migrations/` |
+| 照片、收据 | Supabase Storage 私有空间 `rooma-files` | `server/src/storage.ts` |
+| 备份 | 私有空间 `rooma-backup`；可加第二位置（S3 相容） | `server/src/backup.ts` |
 | Email | Resend | `server/src/mail.ts` |
-| 排程 | pg_cron 每小時呼叫 `/cron` | `supabase/cron.sql` |
+| 排程 | pg_cron 每小时呼叫 `/cron` | `supabase/cron.sql` |
 
-## 資料表
+## 资料表
 
-| 範圍 | 資料表 |
+| 范围 | 资料表 |
 |---|---|
-| 帳戶 | `users` `sessions` `email_tokens` `rate_limits` |
-| 房屋、服務期 | `units` `unit_contacts` `plans` `service_periods` `referral_rewards` |
-| 維修 | `tickets` `visits` `ticket_items` `approvals` `price_items` `price_history` `files` |
+| 账户 | `users` `sessions` `email_tokens` `rate_limits` |
+| 房屋、服务期 | `units` `unit_contacts` `plans` `service_periods` `referral_rewards` |
+| 维修 | `tickets` `visits` `ticket_items` `approvals` `price_items` `price_history` `files` |
 | 行程 | `itineraries` `itinerary_stops` |
-| 帳單、財務 | `bills` `bill_items` `payments` `ledger_entries` `staff` `payouts` |
-| 系統 | `settings` `audit_logs` `backups` `job_runs` |
+| 账单、财务 | `bills` `bill_items` `payments` `ledger_entries` `staff` `payouts` |
+| 系统 | `settings` `audit_logs` `backups` `job_runs` |
 
-金額全部以「仙」整數保存。日期以馬來西亞時間計算。
+金额全部以「仙」整数保存。日期以马来西亚时间计算。
 
-## 角色權限
+## 角色权限
 
-| 資料 | 管理員 | 屋主 | 師傅 |
+| 资料 | 管理员 | 屋主 | 师傅 |
 |---|---|---|---|
-| 房屋、工單 | 全部 | 自己的 | 獲派的；待接工單最多 10 張，只看地區和問題 |
-| 門鎖／進門資料 | 可看，每次留紀錄 | 可填、可更新，不回顯 | 獲派而且還未完工才可看，每次留紀錄 |
-| 聯絡人電話 | 全部 | 自己的 | 獲派而且還未完工 |
-| 維修價目 | 建立、修改 | 看帳單上的收費 | 只能選，不能改價 |
-| 材料／特殊報價同意 | 看紀錄，不能代屋主同意 | 同意或不同意 | 看狀態 |
-| 帳單、收據 | 全部、核對 | 自己的 | 無 |
-| 收支、員工、設定、備份、操作紀錄 | 全部 | 無 | 無 |
+| 房屋、工单 | 全部 | 自己的 | 获派的；待接工单最多 10 张，只看地区和问题 |
+| 门锁／进门资料 | 可看，每次留纪录 | 可填、可更新，不回显 | 获派而且还未完工才可看，每次留纪录 |
+| 联络人电话 | 全部 | 自己的 | 获派而且还未完工 |
+| 维修价目 | 建立、修改 | 看账单上的收费 | 只能选，不能改价 |
+| 材料／特殊报价同意 | 看纪录，不能代屋主同意 | 同意或不同意 | 看状态 |
+| 账单、收据 | 全部、核对 | 自己的 | 无 |
+| 收支、员工、设定、备份、操作纪录 | 全部 | 无 | 无 |
 
-資料庫直接保證的規則（即使程式出錯也擋得住）：每張帳單只有一筆逾期費、同一工單只有一張有效維修帳單、工錢必須來自價目表、
-收支和操作紀錄只能新增、每筆帳只能沖銷一次、每位新屋主只發一次介紹獎勵。
+资料库直接保证的规则（即使程式出错也挡得住）：每张账单只有一笔逾期费、同一工单只有一张有效维修账单、工钱必须来自价目表、
+收支和操作纪录只能新增、每笔账只能冲销一次、每位新屋主只发一次介绍奖励。
 
-## 開發
+## 开发
 
 需要 Node 22 和 PostgreSQL 16。
 
 ```
 npm ci
 npm run typecheck
-npm test          # 自動測試；TEST_PG=postgres://帳號:密碼@127.0.0.1:5432（會建立並刪除 rooma_test）
-npm run build     # 網頁 + API
-npm run e2e       # 真瀏覽器完整流程；CHROME=Chrome 路徑
+npm test          # 自动测试；TEST_PG=postgres://账号:密码@127.0.0.1:5432（会建立并删除 rooma_test）
+npm run build     # 网页 + API
+npm run e2e       # 真浏览器完整流程；CHROME=Chrome 路径
 ```
 
-改了 `server/src` 之後必須 `npm run build:api` 再部署。測試帳戶只存在測試資料庫，正式遷移檔不含任何客戶、房屋或帳單。
+改了 `server/src` 之后必须 `npm run build:api` 再部署。测试账户只存在测试资料库，正式迁移档不含任何客户、房屋或账单。

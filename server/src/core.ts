@@ -1,7 +1,7 @@
 import postgres from 'postgres';
 import type { Context } from 'hono';
 
-// ───────── 環境變數 ─────────
+// ───────── 环境变数 ─────────
 export interface Env {
   DATABASE_URL: string; APP_ENV: string; APP_URL: string; ALLOWED_ORIGINS: string; DATA_KEY: string;
   RESEND_API_KEY?: string; EMAIL_FROM?: string; CRON_SECRET?: string;
@@ -9,12 +9,12 @@ export interface Env {
 const g = globalThis as any;
 export const env = (k: string): string | undefined => (g.Deno ? g.Deno.env.get(k) : g.process.env[k]) || undefined;
 export const isProd = () => env('APP_ENV') !== 'development';
-/** 正式網址不是秘密，放在程式內；要換網域時用環境變數覆蓋 */
+/** 正式网址不是秘密，放在程式内；要换网域时用环境变数覆盖 */
 export const DEFAULT_URL = 'https://roomalivingadmin-sketch.github.io/rooma-manage';
 export const DEFAULT_ORIGINS = 'https://roomalivingadmin-sketch.github.io,https://manage.roomaliving.my';
 export const appUrl = () => (env('APP_URL') ?? DEFAULT_URL).replace(/\/+$/, '');
 
-// ───────── 資料庫 ─────────
+// ───────── 资料库 ─────────
 export const makeSql = (url: string) => postgres(url, {
   max: 4, prepare: false, idle_timeout: 20, onnotice: () => {},
   connection: { search_path: 'rooma,extensions' },
@@ -26,7 +26,7 @@ export const db = (): Sql => (_sql ??= makeSql(env('DATABASE_URL') ?? env('SUPAB
 export const closeDb = async () => { await _sql?.end(); _sql = undefined; };
 export const tx = <T>(fn: (t: Sql) => Promise<T>): Promise<T> => db().begin((t: any) => fn(t)) as Promise<T>;
 
-// ───────── 錯誤 ─────────
+// ───────── 错误 ─────────
 export class ApiError extends Error {
   constructor(public status: number, public code: string, public info?: Record<string, unknown>) { super(code); }
 }
@@ -35,7 +35,7 @@ export const conflict = (code: string, info?: Record<string, unknown>) => new Ap
 export const notFound = () => new ApiError(404, 'not_found');
 export const forbidden = (code = 'forbidden') => new ApiError(403, code);
 
-// ───────── 輸入檢查 ─────────
+// ───────── 输入检查 ─────────
 export type Body = Record<string, any>;
 export const body = async (c: Context): Promise<Body> => {
   const b = await c.req.json().catch(() => null);
@@ -101,14 +101,14 @@ export const sha256 = async (d: string | Uint8Array) => hex(await crypto.subtle.
 export const randomToken = () => hex(crypto.getRandomValues(new Uint8Array(32)));
 const b64 = (u: Uint8Array) => btoa(String.fromCharCode(...u));
 const unb64 = (s: string) => Uint8Array.from(atob(s), c => c.charCodeAt(0));
-/** 秘密：先看環境變數，沒有就讀 Supabase Vault（加密保存，不在業務備份內） */
+/** 秘密：先看环境变数，没有就读 Supabase Vault（加密保存，不在业务备份内） */
 export const secret = async (k: string): Promise<string> =>
   env(k) ?? (await db()`select decrypted_secret s from vault.decrypted_secrets where name = ${'rooma_' + k.toLowerCase()}`)[0]?.s ?? '';
 let _key: Promise<CryptoKey> | undefined;
 const dataKey = () => (_key ??= loadKey().catch(e => { _key = undefined; throw e; }));
 const loadKey = async () => {
   const raw = unb64(await secret('DATA_KEY'));
-  if (raw.length !== 32) throw new Error('DATA_KEY 必須是 32 bytes 的 base64');
+  if (raw.length !== 32) throw new Error('DATA_KEY 必须是 32 bytes 的 base64');
   return crypto.subtle.importKey('raw', raw, 'AES-GCM', false, ['encrypt', 'decrypt']);
 };
 export const seal = async (plain: string): Promise<string | null> => {
@@ -122,16 +122,16 @@ export const unseal = async (s: string | null): Promise<string> => {
   const [, iv, ct] = s.split('.');
   return dec.decode(await crypto.subtle.decrypt({ name: 'AES-GCM', iv: unb64(iv) }, await dataKey(), unb64(ct)));
 };
-// 密碼：先 SHA-256（明文不會送到資料庫），再由資料庫 bcrypt（cost 12）
+// 密码：先 SHA-256（明文不会送到资料库），再由资料库 bcrypt（cost 12）
 export const hashPassword = async (t: Sql, p: string): Promise<string> =>
   (await t`select crypt(${await sha256('rooma:' + p)}, gen_salt('bf', 12)) h`)[0].h;
 export const checkPassword = async (t: Sql, p: string, h: string | null): Promise<boolean> => {
-  const ref = h ?? '$2a$12$abcdefghijklmnopqrstuuW3jXzX4GvZ1v0m1Jm3xw3l5Jm0u8b2S';  // 帳戶不存在時也花同樣時間
+  const ref = h ?? '$2a$12$abcdefghijklmnopqrstuuW3jXzX4GvZ1v0m1Jm3xw3l5Jm0u8b2S';  // 账户不存在时也花同样时间
   const ok = (await t`select crypt(${await sha256('rooma:' + p)}, ${ref}) = ${ref} ok`)[0].ok;
   return !!h && ok;
 };
 
-// ───────── 登入者、操作紀錄 ─────────
+// ───────── 登入者、操作纪录 ─────────
 export type Role = 'admin' | 'owner' | 'technician';
 export interface User { id: string; email: string; role: Role; status: string; name: string; phone: string; lang: string; referral_code: string; preferred_plan: string | null; [k: string]: any }
 export const me = (c: Context): User => c.get('user' as never) as User;
@@ -144,7 +144,7 @@ const SECRET = new Set(['password_hash', 'access_enc', 'token_hash', 'key', 'con
 const clean = (o: any) => {
   if (o == null) return null;
   const r: any = {};
-  for (const [k, v] of Object.entries(o)) r[k] = SECRET.has(k) ? (v ? '[已隱藏]' : null) : v;
+  for (const [k, v] of Object.entries(o)) r[k] = SECRET.has(k) ? (v ? '[已隐藏]' : null) : v;
   return r;
 };
 export const audit = async (t: Sql, c: Context | null, action: string, type: string, id: string | null,
@@ -152,7 +152,7 @@ export const audit = async (t: Sql, c: Context | null, action: string, type: str
   const u = c ? me(c) : null;
   const j = (x: any) => (x == null ? null : t.json(clean(x)));
   await t`insert into audit_logs(actor_id, actor_name, actor_role, action, object_type, object_id, before, after, reason, ip)
-    values (${u?.id ?? null}, ${u?.name || u?.email || '系統'}, ${u?.role ?? 'system'}, ${action}, ${type}, ${id}, ${j(before)}, ${j(after)}, ${reason}, ${c ? ip(c) : ''})`;
+    values (${u?.id ?? null}, ${u?.name || u?.email || '系统'}, ${u?.role ?? 'system'}, ${action}, ${type}, ${id}, ${j(before)}, ${j(after)}, ${reason}, ${c ? ip(c) : ''})`;
 };
 export const setting = async (t: Sql, k: string): Promise<any> => (await t`select value from settings where key = ${k}`)[0]?.value;
 export const today = async (t: Sql): Promise<string> => (await t`select today() d`)[0].d;

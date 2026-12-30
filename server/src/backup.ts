@@ -3,7 +3,7 @@ import type { Sql } from './core.ts';
 import { backupStore, mainStore, secondStore } from './storage.ts';
 import type { Context } from 'hono';
 
-/** 依外鍵次序。登入憑證、Email 連結不備份；操作紀錄會放進備份檔作存檔，但還原時不會覆蓋現有紀錄。 */
+/** 依外键次序。登入凭证、Email 链接不备份；操作纪录会放进备份档作存档，但还原时不会覆盖现有纪录。 */
 export const TABLES = ['users', 'settings', 'plans', 'price_items', 'price_history', 'units', 'unit_contacts', 'service_periods', 'referral_rewards', 'tickets', 'visits', 'ticket_items', 'approvals',
   'itineraries', 'itinerary_stops', 'bills', 'bill_items', 'payments', 'staff', 'payouts', 'ledger_entries', 'files'];
 const FORMAT = 'rooma-manage-backup/1';
@@ -18,7 +18,7 @@ export async function createBackup(kind: 'auto' | 'manual' | 'pre_restore', by: 
   }) as string;
   const data = await gzip(text), hash = await sha256(data), key = `db/${new Date().toISOString().replace(/[:.]/g, '-')}-${kind}.json.gz`;
   await backupStore().put(key, data, 'application/gzip');
-  const back = await backupStore().get(key);                       // 寫入後立即讀回校驗
+  const back = await backupStore().get(key);                       // 写入后立即读回校验
   if (!back || await sha256(back) !== hash) throw new Error('backup write verification failed');
   let second: Date | null = null;
   if (secondStore()) { try { await secondStore()!.put(key, data, 'application/gzip'); second = new Date(); } catch (e) { console.error('second backup location failed', e); } }
@@ -27,7 +27,7 @@ export async function createBackup(kind: 'auto' | 'manual' | 'pre_restore', by: 
 }
 const countTables = (t: Record<string, any[]>) => Object.fromEntries(Object.entries(t).map(([k, v]) => [k, v.length]));
 
-/** 把還未備份的照片複製到備份空間（和第二位置）。分批執行。 */
+/** 把还未备份的照片复制到备份空间（和第二位置）。分批执行。 */
 export async function copyFiles(limit = 25) {
   const second = secondStore();
   const rows = await db()`select * from files where backed_up_at is null ${second ? db()`or secondary_at is null` : db()``} order by created_at limit ${limit}`;
@@ -44,7 +44,7 @@ export async function copyFiles(limit = 25) {
   return { copied: rows.length - failed, failed, remaining: n };
 }
 
-/** 校驗照片：逐張比對 SHA-256；主空間遺失或損壞時由備份修復 */
+/** 校验照片：逐张比对 SHA-256；主空间遗失或损坏时由备份修复 */
 export async function verifyFiles(after: string | null, limit = 25) {
   const rows = await db()`select * from files ${after ? db()`where id > ${after}` : db()``} order by id limit ${limit}`;
   let ok = 0; const repaired: string[] = [], broken: string[] = [];
@@ -76,13 +76,13 @@ export async function parseBackup(d: Uint8Array) {
 export async function restore(c: Context, id: string, reason: string) {
   const [b] = await db()`select * from backups where id = ${id}`;
   if (!b) throw notFound();
-  const j = await parseBackup(await readBackup(b));            // 先完整校驗，才動現有資料
-  const safety = await createBackup('pre_restore', me(c).id);  // 還原前自動備份現況
+  const j = await parseBackup(await readBackup(b));            // 先完整校验，才动现有资料
+  const safety = await createBackup('pre_restore', me(c).id);  // 还原前自动备份现况
   await tx(async t => {
     await t`select set_config('rooma.restoring', 'on', true)`;
     await t`truncate ${t(TABLES)}, sessions, email_tokens`;
     for (const n of TABLES) await t`insert into ${t(n)} overriding system value select * from json_populate_recordset(null::${t(n)}, ${JSON.stringify(j.tables[n])}::text::json)`;
-    // 流水號接在最大號碼之後；包括備份之後開過的號碼，避免同一號碼用兩次
+    // 流水号接在最大号码之后；包括备份之后开过的号码，避免同一号码用两次
     await t`select setval(pg_get_serial_sequence('price_history', 'id'), greatest((select coalesce(max(id), 1) from price_history), 1))`;
     await t`update backups set restored_at = now() where id = ${id}`;
     await audit(t, c, 'backup_restored', 'backup', id, { safety_backup: safety.id }, { counts: countTables(j.tables), backup_created_at: j.created_at }, reason);
@@ -91,7 +91,7 @@ export async function restore(c: Context, id: string, reason: string) {
 }
 
 export async function prune() {
-  // 自動備份：保留最近 30 天，另外每月第一份長期保留
+  // 自动备份：保留最近 30 天，另外每月第一份长期保留
   const old = await db()`select * from backups b where kind = 'auto' and created_at < now() - interval '30 days'
     and id not in (select distinct on (date_trunc('month', created_at)) id from backups where kind = 'auto' order by date_trunc('month', created_at), created_at)`;
   for (const b of old) { await backupStore().del(b.key); await secondStore()?.del(b.key); await db()`delete from backups where id = ${b.id}`; }
