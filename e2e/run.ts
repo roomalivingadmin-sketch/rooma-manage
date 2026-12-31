@@ -61,7 +61,8 @@ try {
   await A.goto(l); await A.getByLabel('密码').fill(PW); await A.getByLabel('姓名').fill('管理员测试'); await A.getByLabel('电话').fill('0123456789'); await btn(A, '保存').click(); await A.getByText('你好，').waitFor(); await shot(A, 'admin-home-empty');
 
   const signup = async (p: Page, mail: string, name: string, plan: string, ref = '') => {
-    await nav(A, 'users'); await A.reload(); await btn(A, '建立注册链接').click(); await btn(A, '建立一次性链接').click(); const l = await dlg(A).locator('textarea').inputValue(); if (name === '屋主甲') await shot(A, 'admin-invite');
+    if (process.env.PRICE_SQL && !(await sql`select 1 from rooma.price_items where code = 'P01'`).length) { await sql.unsafe(readFileSync(process.env.PRICE_SQL, 'utf8')); await nav(A, 'prices'); await A.reload(); await A.getByText(/^24\d 项$/).waitFor(); await A.getByLabel('搜索编号或名称').fill('马桶'); await shot(A, 'admin-prices-search'); await A.getByLabel('搜索编号或名称').fill(''); await A.getByLabel('分类').selectOption('A'); await A.getByText('20 项', { exact: true }).waitFor(); }
+  await nav(A, 'users'); await A.reload(); await btn(A, '建立注册链接').click(); await btn(A, '建立一次性链接').click(); const l = await dlg(A).locator('textarea').inputValue(); if (name === '屋主甲') await shot(A, 'admin-invite');
     await p.goto(l); await p.getByLabel('Email').fill(mail); await p.getByLabel('密码').fill(PW); await p.getByLabel('姓名').fill(name); await p.getByLabel('电话').fill('0177778888'); await p.getByText(plan, { exact: true }).click(); if (ref) await p.getByLabel('介绍码').fill(ref);
     if (name === '屋主甲') await shot(p, 'owner-signup'); await btn(p, '保存').click(); await p.getByText('你好，').waitFor(); await nav(p, 'account');
     await p.locator('main').getByRole('button', { name: '登出', exact: true }).click(); await p.getByLabel('Email').fill(mail); await p.getByLabel('密码').fill(PW); await btn(p, '登入').click(); await p.getByText('你好，').waitFor();
@@ -96,7 +97,7 @@ try {
   await nav(T, 'tickets/' + t1); await btn(T, 'Papar maklumat masuk').click(); await T.getByText('门锁 7788#').waitFor(); await shot(T, 'tech-ticket'); ok('4 派工后师傅看到正确地址和进门资料');
 
   // 施工、材料同意
-  const fill = async (price: string) => { await btn(T, 'Isi item').click(); if (!await dlg(T).getByLabel('Nama bahan').count()) { await btn(T, 'Tambah upah').click(); await dlg(T).getByLabel('Item', { exact: true }).selectOption({ index: 1 }); await btn(T, 'Tambah bahan').click(); await dlg(T).getByLabel('Nama bahan').fill('Paip'); } await dlg(T).getByLabel('Harga seunit').fill(price); if (price === '150.01') await shot(T, 'tech-items'); await btn(T, 'Simpan item').click(); await dlg(T).waitFor({ state: 'detached' }); };
+  const fill = async (price: string) => { await btn(T, 'Isi item').click(); if (!await dlg(T).getByLabel('Nama bahan').count()) { await btn(T, 'Tambah upah').click(); await dlg(T).getByLabel('Cari kod atau nama').fill('TAP'); if (process.env.PRICE_SQL) await shot(T, 'tech-pick'); await dlg(T).locator('.pickrow').first().click(); await btn(T, 'Tambah bahan').click(); await dlg(T).getByLabel('Nama bahan').fill('Paip'); } await dlg(T).getByLabel('Harga seunit').fill(price); if (price === '150.01') await shot(T, 'tech-items'); await btn(T, 'Simpan item').click(); await dlg(T).waitFor({ state: 'detached' }); };
   await btn(T, 'Mula kerja').click(); await btn(T, 'Isi item').waitFor(); await fill('150.01'); await T.getByText('Perlu persetujuan sebelum hantar').waitFor();
   const submit = async () => { await btn(T, 'Hantar kerja siap').click(); await upload(T, dlg(T)); await dlg(T).getByLabel('Apa yang dibuat').fill('Siap ditukar'); await btn(T, 'Hantar untuk semakan').click(); };
   await submit(); await dlg(T).getByText('Perlu persetujuan pemilik').waitFor(); await btn(T, 'Tutup').click();

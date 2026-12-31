@@ -192,7 +192,7 @@ units.patch('/price-items/:id', need('admin'), async c => {
   });
   return c.json({ ok: true });
 });
-units.get('/price-history', need('admin'), async c => c.json(await db()`select h.*, u.name changed_by_name from price_history h left join users u on u.id = h.changed_by order by h.id desc limit 200`));
+units.get('/price-history', need('admin'), async c => c.json(await db()`select h.*, u.name changed_by_name from price_history h left join users u on u.id = h.changed_by where h.old_sen is not null order by h.id desc limit 200`));
 
 // ───────── 介绍奖励 ─────────
 units.get('/rewards', need('admin', 'owner'), async c => {

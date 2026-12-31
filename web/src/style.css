@@ -75,3 +75,4 @@ dialog{border:0;border-radius:14px;padding:1.2rem;width:min(560px,calc(100vw - 1
 .who{display:flex;gap:.6rem;align-items:center;justify-content:space-between;border-top:1px solid var(--line);padding-top:.6rem}.who span{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.drawer .who{margin-top:.8rem}
 @media (max-width:699px){.topbar .who{display:none}}
 @media (min-width:700px){.topbar .hr{border-top:0;padding-top:0}}
+.pick-list{max-height:min(60dvh,560px);overflow:auto}.pickrow{display:flex;gap:.7rem;align-items:center;width:100%;text-align:left;border:0;border-bottom:1px solid var(--line);background:var(--card);padding:.7rem .8rem;min-height:50px;cursor:pointer}.pickrow:hover{background:var(--bg)}.pickrow b{min-width:2.6rem;color:var(--pri)}
