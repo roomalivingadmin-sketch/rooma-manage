@@ -31,9 +31,10 @@ try {
   for (const f of files) {
     const p = join(dir, 'files', f.key.replaceAll('/', '_'));
     if (existsSync(p) && sha(readFileSync(p)) === f.sha256) { had++; continue; }
-    try { const x = Buffer.from(await (await call('GET', '/files/' + f.id)).arrayBuffer()); if (sha(x) !== f.sha256) throw new Error('校验失败'); writeFileSync(p, x); got++; }
+    try { const get = async () => { if (!f.mime.startsWith('video/')) return call('GET', '/files/' + f.id); const r = await fetch((await (await call('GET', `/files/${f.id}/link`)).json()).url); if (!r.ok) throw new Error('视频 ' + r.status); return r; };
+      const x = Buffer.from(await (await get()).arrayBuffer()); if (sha(x) !== f.sha256) throw new Error('校验失败'); writeFileSync(p, x); got++; }
     catch (e) { bad++; console.error('失败', f.key, e.message); }
   }
-  console.log(`完成：资料备份 1 份；照片新下载 ${got}，已有 ${had}，失败 ${bad}`);
+  console.log(`完成：资料备份 1 份；照片和视频新下载 ${got}，已有 ${had}，失败 ${bad}`);
   if (bad) process.exitCode = 1;
 } finally { await call('POST', '/auth/logout').catch(() => {}); }

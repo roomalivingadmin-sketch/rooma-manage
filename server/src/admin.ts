@@ -25,7 +25,7 @@ admin.get('/dashboard', async c => {
   }
   if (u.role === 'technician') {
     const jobs = await t`select t.id, t.no, t.status, t.returned_to, t.service, t.location, t.description, t.prep_note, t.is_warranty, t.scheduled_date, x.name unit_name, x.area, x.address, t.scheduled_date - today() days,
-        (select coalesce(json_agg(f.id order by f.created_at), '[]') from files f where f.ticket_id = t.id and f.kind = 'issue') photos,
+        (select coalesce(json_agg(json_build_object('id', f.id, 'mime', f.mime) order by f.created_at), '[]') from files f where f.ticket_id = t.id and f.kind = 'issue') photos,
         coalesce((select p.position from itinerary_stops p join itineraries i on i.id = p.itinerary_id where p.ticket_id = t.id and i.date = t.scheduled_date and i.technician_id = t.technician_id), 99) position from tickets t join units x on x.id = t.unit_id
       where t.technician_id = ${u.id} and (t.status in ('scheduled','in_progress') or (t.status = 'returned' and t.returned_to = 'technician')) order by t.scheduled_date, position, t.no limit 50`;
     return c.json({ jobs });
@@ -56,13 +56,13 @@ admin.get('/dashboard', async c => {
 });
 
 // ───────── 设定 ─────────
-const NUM = ['material_threshold_sen', 'no_access_sen', 'no_access_wait_min', 'late_fee_sen', 'warranty_months', 'warranty_free_visits', 'bill_due_days'], TXT = ['bank_details', 'company_name', 'company_reg_no', 'company_address', 'company_email', 'company_phone'];
+const NUM = ['material_threshold_sen', 'no_access_sen', 'no_access_wait_min', 'late_fee_sen', 'warranty_days', 'warranty_free_visits', 'non_member_sen', 'bill_due_days'], TXT = ['bank_details', 'company_name', 'company_reg_no', 'company_address', 'company_email', 'company_phone'];
 admin.get('/settings', need('admin'), async c => c.json(Object.fromEntries((await db()`select key, value from settings where key not in ('labor_split','bank_opening','technician_claim')`).map(r => [r.key, r.value]))));
 admin.patch('/settings', need('admin'), async c => {
   const b = await body(c), reason = str(b, 'reason');
   await tx(async t => {
-    for (const k of [...NUM, ...TXT]) if (k in b) {
-      const v = NUM.includes(k) ? int(b, k, k === 'material_threshold_sen' ? 0 : 1, k.endsWith('_sen') ? 10_000_000 : 365) : str(b, k, { opt: true, max: 500 });
+    for (const k of [...NUM, ...TXT, 'auto_dispatch']) if (k in b) {
+      const v = k === 'auto_dispatch' ? b[k] === true : NUM.includes(k) ? int(b, k, ['material_threshold_sen', 'non_member_sen'].includes(k) ? 0 : 1, k.endsWith('_sen') ? 10_000_000 : 365) : str(b, k, { opt: true, max: 500 });
       const old = await setting(t, k);
       if (old === v) continue;
       await t`update settings set value = ${t.json(v)}, updated_at = now(), updated_by = ${me(c).id} where key = ${k}`;

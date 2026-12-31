@@ -1,9 +1,10 @@
 import { Hono } from 'hono';
-import { ApiError, DEFAULT_ORIGINS, db, env, secret, sha256 } from './core.ts';
+import { ApiError, DEFAULT_ORIGINS, db, env, secret, setting, sha256 } from './core.ts';
 import { account, authenticate, publicAuth, users } from './auth.ts';
 import { files } from './files.ts';
 import { units } from './units.ts';
-import { tickets } from './tickets.ts';
+import { autoDispatch, tickets } from './tickets.ts';
+import { mediaCheck } from './storage.ts';
 import { daily, money } from './money.ts';
 import { admin } from './admin.ts';
 import { office } from './office.ts';
@@ -46,7 +47,17 @@ export function makeApp(base = '') {
       try { backup = (await createBackup('auto', null)).id; pruned = await prune(); }
       catch (e) { await db()`delete from job_runs where job = 'backup' and day = today()`; throw e; }   // 失败：下一次排程会重试
     }
-    return c.json({ backup, pruned, files: await copyFiles(25) });
+    // 每晚 6 点后自动派好明天的单（一天一次；之后管理员的改动不会被盖掉）
+    let dispatch: any = null;
+    if (new Date(Date.now() + 8 * 3600e3).getUTCHours() >= 18 && await setting(db(), 'auto_dispatch') === true) {
+      const [j] = await db()`insert into job_runs(job, day) values ('dispatch', today() + 1) on conflict do nothing returning day`;
+      if (j) try { dispatch = await autoDispatch(null, j.day); await db()`update job_runs set result = ${db().json(dispatch)} where job = 'dispatch' and day = ${j.day}`; }
+      catch (e) { await db()`delete from job_runs where job = 'dispatch' and day = ${j.day}`; console.error('auto dispatch failed', (e as Error).message); }
+    }
+    const [m] = await db()`insert into job_runs(job, day) values ('media_check', today()) on conflict do nothing returning day`;
+    let media: string | null = null;
+    if (m) { media = await mediaCheck(); await db()`update job_runs set result = ${db().json({ media })} where job = 'media_check' and day = today()`; }
+    return c.json({ backup, pruned, dispatch, media, files: await copyFiles(25) });
   });
 
   app.route('/', publicAuth);

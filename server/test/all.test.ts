@@ -25,7 +25,7 @@ async function finish(tid: string, items: any = null, t = T1) {
 }
 
 test('首位管理员：一次性链接；已有管理员后不能再用', async () => {
-  A = await h.admin();
+  A = await h.admin(); await db()`update settings set value = '0' where key = 'non_member_sen'`;   // 其他测试的单位多数还没付款；加价另外测
   await assert.rejects(db()`select bootstrap_admin('x@test.my', 'https://a')`);
 });
 
@@ -150,7 +150,7 @@ test('验收 3：报修有照片；其他屋主、师傅看不见', async () => 
 test('每个管理员 API 都拒绝屋主和师傅', async () => {
   const id = crypto.randomUUID();
   const list: [string, string][] = [['GET', '/users'], ['POST', '/users/invite'], ['POST', `/users/${id}/status`], ['POST', `/users/${id}/reset-link`], ['POST', `/units/${id}/access`], ['POST', `/units/${id}/terminate`], ['PATCH', '/plans/M12'],
-    ['POST', '/price-items'], ['PATCH', `/price-items/${id}`], ['GET', '/price-history'], ['POST', `/tickets/${id}/review`], ['PUT', '/itineraries'], ['POST', '/itineraries/suggest'], ['POST', `/tickets/${id}/quote`], ['POST', `/tickets/${id}/verify`],
+    ['POST', '/price-items'], ['PATCH', `/price-items/${id}`], ['GET', '/price-history'], ['POST', `/tickets/${id}/review`], ['PUT', '/itineraries'], ['POST', '/itineraries/suggest'], ['POST', '/itineraries/auto'], ['POST', `/tickets/${id}/quote`], ['POST', `/tickets/${id}/verify`],
     ['POST', '/bills'], ['PATCH', `/bills/${id}`], ['POST', `/bills/${id}/void`], ['POST', `/payments/${id}/review`], ['POST', `/payments/${id}/reverse`], ['GET', '/ledger?month=2027-01'], ['POST', '/ledger'], ['POST', `/ledger/${id}/reverse`],
     ['GET', '/finance/payouts'], ['POST', '/finance/payouts/pay'], ['PATCH', `/users/${id}/share`], ['POST', '/zones'], ['PATCH', `/zones/${id}`], ['POST', `/tickets/${id}/plan`], ['GET', '/settings'], ['PATCH', '/settings'], ['GET', '/audit'], ['GET', '/bank?month=2027-01'], ['PUT', '/bank/opening'], ['PUT', '/bank/check'], ['POST', '/bank/match'], ['GET', '/reminders'], ['POST', '/reminders'], ['POST', '/announcements'], ['PATCH', `/announcements/${id}`],
     ['GET', '/backups'], ['POST', '/backups'], ['POST', '/backups/copy-files'], ['POST', '/backups/verify-files'], ['POST', `/backups/${id}/verify`], ['GET', `/backups/${id}/download`], ['POST', '/backups/import'], ['POST', `/backups/${id}/restore`]];
@@ -272,22 +272,22 @@ test('验收 8a：空跑费 RM30 要有到场照片并经管理员核对，每�
   await h.call(O1.tok, 'POST', `/tickets/${t.id}/cancel`, { reason: '不修了' });
 });
 
-test('验收 8b：保固 3 个月，另外最多免费 2 次，第 3 次提示已达上限；过期无效', async () => {
+test('验收 8b：修好后 15 天内免费再上门 1 次；用完或过期就要另外收费', async () => {
   const t = await h.ticket(O1.tok, U1.id);
   await finish(t.id, { labor: [{ price_item_id: item.id, qty: 1 }], materials: [] });
   const claim = async (s = 200, tok = O1.tok) => h.call(tok, 'POST', `/tickets/${t.id}/warranty`, { description: '又漏', contact_name: 'Ali', contact_phone: '0111', file_ids: [await h.photo(tok, 'issue')] }, s);
   const w0 = (await h.call(O1.tok, 'GET', '/tickets/' + t.id)).warranty;
-  eq(w0.until, (await db()`select (today() + interval '3 months')::date::text d`)[0].d); eq(w0.free, 2); eq(w0.used, 0);
+  eq(w0.until, (await db()`select (today() + 15)::text d`)[0].d); eq(w0.free, 1); eq(w0.used, 0);
   await claim(404, O2.tok);
+  await db()`update tickets set warranty_until = today() where id = ${t.id}`;   // 第 15 天当天还可以
   const r1 = await claim();
-  await code(claim(409), 'warranty_open');
+  await code(claim(409), 'warranty_limit');
   await finish(r1.id);
   await code(h.call(A, 'POST', '/bills', { kind: 'repair', ticket_id: r1.id }, 409), 'nothing_to_bill');
   await db()`update tickets set replacement_advised = '建议换新' where id = ${t.id}`;
   await h.call(O1.tok, 'POST', `/tickets/${t.id}/replacement`, { accept: false });
-  await finish((await claim()).id);
   const x = await h.call(O1.tok, 'GET', '/tickets/' + t.id);
-  eq(x.warranty.limit_reached, true); eq(x.warranty.visits, 3); eq(x.returns.length, 2); assert.ok(x.returns.every((r: any) => r.completed_at));
+  eq(x.warranty.limit_reached, true); eq(x.warranty.visits, 2); eq(x.returns.length, 1);
   await code(claim(409), 'warranty_limit');
   const t2 = await h.ticket(O1.tok, U1.id); await finish(t2.id, { labor: [{ price_item_id: item.id, qty: 1 }] });
   await db()`update tickets set warranty_until = today() - 1 where id = ${t2.id}`;
@@ -381,7 +381,7 @@ test('师傅提前看到明天的工单、问题、照片和要准备的东西�
   const t = await h.ticket(O1.tok, U1.id, { description: '冷气不冷' }), d = (await db()`select today() + 1 d`)[0].d;
   await h.call(A, 'PUT', '/itineraries', { date: d, technician_id: T2.id, ticket_ids: [t.id], prep: { [t.id]: '带冷气清洗泵和梯子' } });
   const j = (await h.call(T2.tok, 'GET', '/dashboard')).jobs.find((x: any) => x.id === t.id);
-  eq(j.days, 1); eq(j.description, '冷气不冷'); eq(j.prep_note, '带冷气清洗泵和梯子'); eq(j.photos.length, 1); await h.call(T2.tok, 'GET', '/files/' + j.photos[0]); assert.ok(!('access_enc' in j));
+  eq(j.days, 1); eq(j.description, '冷气不冷'); eq(j.prep_note, '带冷气清洗泵和梯子'); eq(j.photos.length, 1); await h.call(T2.tok, 'GET', '/files/' + j.photos[0].id); assert.ok(!('access_enc' in j));
   assert.ok(!(await h.call(T1.tok, 'GET', '/dashboard')).jobs.some((x: any) => x.id === t.id));
   assert.ok(!JSON.stringify(await h.call(O1.tok, 'GET', '/tickets/' + t.id)).includes('梯子')); assert.ok(!JSON.stringify(await h.call(O1.tok, 'GET', '/tickets')).includes('梯子'));
   await h.call(A, 'POST', `/tickets/${t.id}/cancel`, { reason: 'clean' });
@@ -439,7 +439,11 @@ test('空单费 RM30 师傅 6 你 4；各师傅比例不同；改比例不影响
     const [bill] = await db()`select id, total_sen from bills where no = ${v.bill_no}`; eq(bill.total_sen, 3000); await h.pay(O1.tok, A, bill.id);
     const p = (await list()).find(x => x.bill_no === v.bill_no); eq(p.kind, 'tech_no_access'); eq(p.amount_sen, want); eq(p.calc.company_sen, 3000 - want);
   }
-  const m1 = await h.call(T1.tok, 'GET', '/my/payouts'); assert.ok(m1.payouts.length && m1.payouts.every((p: any) => p.technician_id === T1.id)); await h.call(O1.tok, 'GET', '/my/payouts', undefined, 403);
+  const mth = d.slice(0, 7), all = await h.call(A, 'GET', '/wages?month=' + mth), m1 = await h.call(T1.tok, 'GET', `/wages?month=${mth}&technician_id=${T2.id}`);
+  assert.ok(m1.rows.length && m1.rows.every((x: any) => x.technician_name === 't1')); assert.ok(all.rows.length > m1.rows.length); await h.call(O1.tok, 'GET', '/wages?month=' + mth, undefined, 403);
+  for (const x of all.rows) eq(x.share_sen + x.company_sen, x.base_sen); eq(all.share_sen, all.rows.reduce((a: number, x: any) => a + x.share_sen, 0)); eq(all.paid_sen + all.due_sen + all.waiting_sen, all.share_sen + all.material_sen);
+  eq(all.owed_sen, (await list()).filter(p => p.status === 'pending').reduce((a, p) => a + p.amount_sen, 0));
+  const one = all.rows.find((x: any) => x.items.length && x.state === 'due'); assert.ok(one.unit_name && one.items[0].code === 'TAP' && one.bill_no);
   const mix = [(await list()).find(p => p.technician_id === T1.id && p.status === 'pending').id, (await list()).find(p => p.technician_id === T2.id && p.status === 'pending').id];
   await h.call(A, 'POST', '/finance/payouts/pay', { ids: mix, paid_on: d }, 400);
   const own = (await list()).filter(p => p.technician_id === T1.id && p.status === 'pending'), r = await h.call(A, 'POST', '/finance/payouts/pay', { ids: own.map(p => p.id), paid_on: d }); eq(r.total_sen, own.reduce((a, p) => a + p.amount_sen, 0));
@@ -459,6 +463,59 @@ test('分地区：接受后自动排到该区下一次上门日；满了排下�
   // 两张同时接受也不会超过上限
   await h.call(A, 'PATCH', '/zones/' + z[1].id, { ...z[1], daily_cap: 1 }); const u2 = await h.unit(o.tok, { name: 'Z2', zone_id: z[1].id }), ts = await Promise.all([1, 2, 3].map(() => h.ticket(o.tok, u2.id)));
   await Promise.all(ts.map(t => h.call(A, 'POST', `/tickets/${t.id}/review`, { action: 'accept' }))); eq(new Set((await db()`select target_date from tickets where unit_id = ${u2.id}`).map(x => x.target_date)).size, 3);
+});
+
+test('非会员加收：没付会员费就加 RM80，付清后恢复会员价；免费再上门不加；整笔归公司，不分给师傅', async () => {
+  await h.call(A, 'PATCH', '/settings', { non_member_sen: 8000, reason: '测试' });
+  const o = await h.owner('member@test.my', A, 'M12'), u = await h.unit(o.tok), get = async () => (await h.call(o.tok, 'GET', '/units'))[0], lab = { labor: [{ price_item_id: item.id, qty: 1 }] };
+  eq((await get()).member, false);
+  const bill = async (tid: string) => h.call(A, 'POST', '/bills', { kind: 'repair', ticket_id: tid });
+  const t1 = await h.ticket(o.tok, u.id); eq((await h.call(o.tok, 'GET', '/tickets/' + t1.id)).surcharge_sen, 8000);
+  await finish(t1.id, lab); const b1 = await bill(t1.id); eq(b1.total_sen, 16001);
+  const full = await h.call(o.tok, 'GET', '/bills/' + b1.id); eq(full.items.find((i: any) => i.kind === 'non_member').amount_sen, 8000);
+  await h.pay(o.tok, A, b1.id); eq((await h.call(A, 'GET', '/finance/payouts')).filter((p: any) => p.bill_no === b1.no).map((p: any) => p.kind + p.amount_sen).join(), 'tech_labor4801');
+  assert.ok((await h.call(A, 'GET', '/ledger?month=' + (await h.today()).slice(0, 7))).by_category.some((x: any) => x.category === 'non_member'));
+  const rt = await h.call(o.tok, 'POST', `/tickets/${t1.id}/warranty`, { description: '又漏', contact_name: 'Ali', contact_phone: '0111', file_ids: [await h.photo(o.tok, 'issue')] }); eq((await h.call(o.tok, 'GET', '/tickets/' + rt.id)).surcharge_sen, 0);
+  // 报修时未付，完工前付清 → 会员价
+  const t2 = await h.ticket(o.tok, u.id); await h.pay(o.tok, A, (await get()).periods[0].bills[0].id); eq((await get()).member, true); await finish(t2.id, lab); eq((await bill(t2.id)).total_sen, 8001);
+  // 报修时已是会员，之后逾期也不受影响；逾期后新报的才加
+  const t3 = await h.ticket(o.tok, u.id); const [mb] = await db()`select id from bills where unit_id = ${u.id} and kind = 'membership' limit 1`;
+  await db()`update bills set status = 'awaiting_payment', issue_date = issue_date - 20, due_date = today() - 5 where id = ${mb.id}`; eq((await get()).member, false);
+  await finish(t3.id, lab); eq((await bill(t3.id)).total_sen, 8001); const t4 = await h.ticket(o.tok, u.id); eq((await h.call(A, 'GET', '/tickets/' + t4.id)).member, false);
+  await db()`update bills set status = 'paid' where id = ${mb.id}`; await h.call(A, 'PATCH', '/settings', { non_member_sen: 0, reason: '测试完' });
+});
+
+test('视频：直接上传、核对内容、只有本人和有关的人可以看；假视频和太大的不收', async () => {
+  const mp4 = new Uint8Array([0, 0, 0, 24, ...new TextEncoder().encode('ftypisom....video')]), key = async (id: string) => (await db()`select key from pending_uploads where id = ${id}`)[0].key;
+  const up = async (tok: string, kind: string, d: Uint8Array, s = 200) => { const p = await h.call(tok, 'POST', '/files/video', { kind, size: d.length }), k = await key(p.id); eq(p.url, 'mem:' + k); await h.stores.main.put(k, d); return { k, r: await h.call(tok, 'POST', '/files/video/finish', { id: p.id }, s) }; };
+  const { r } = await up(O1.tok, 'issue', mp4); eq(r.mime, 'video/mp4');
+  const t = await h.call(O1.tok, 'POST', '/tickets', { unit_id: U1.id, location: '厨房', description: '漏水', contact_name: 'Ali', contact_phone: '0111', file_ids: [r.id] });
+  for (const x of [O1.tok, A]) assert.match((await h.call(x, 'GET', `/files/${r.id}/link`)).url, /^mem:/);
+  await h.call(O2.tok, 'GET', `/files/${r.id}/link`, undefined, 404); await h.call(T1.tok, 'GET', `/files/${r.id}/link`, undefined, 404); await h.call(null, 'GET', `/files/${r.id}/link`, undefined, 401);
+  await h.call(A, 'PUT', '/itineraries', { date: '2027-03-03', technician_id: T1.id, ticket_ids: [t.id] }); await h.call(T1.tok, 'GET', `/files/${r.id}/link`);
+  const bad = await up(O1.tok, 'issue', new TextEncoder().encode('<html>not a video</html>'), 400); eq(bad.r.error, 'video_type'); eq(await h.stores.main.get(bad.k), null);
+  const heic = await up(O1.tok, 'issue', new Uint8Array([0, 0, 0, 24, ...new TextEncoder().encode('ftypheic....')]), 400); eq(heic.r.error, 'video_type');
+  await code(h.call(O1.tok, 'POST', '/files/video', { kind: 'issue', size: 51 * 1024 * 1024 }, 400), 'video_too_large');
+  await h.call(O1.tok, 'POST', '/files/video', { kind: 'work', size: 10 }, 403); await h.call(T1.tok, 'POST', '/files/video', { kind: 'issue', size: 10 }, 403);
+  const p = await h.call(O1.tok, 'POST', '/files/video', { kind: 'issue', size: 10 }); await h.call(O2.tok, 'POST', '/files/video/finish', { id: p.id }, 404);   // 别人不能代为完成
+  await up(T1.tok, 'work', mp4);
+});
+
+test('自动派工：只派那一天那一区的单给负责的师傅；已排好的次序不动；紧急单不派；没有指定而有两位师傅就不乱派', async () => {
+  const o = await h.owner('auto@test.my', A, 'M12'), zs = (await h.call(A, 'GET', '/service-info')).zones, z = zs[4], u = await h.unit(o.tok, { zone_id: z.id }), other = await h.unit(o.tok, { name: 'X-2', zone_id: zs[5].id });
+  const mk = async (unit: string, x: any = {}) => { const t = await h.ticket(o.tok, unit, x); await h.call(A, 'POST', `/tickets/${t.id}/review`, { action: 'accept' }); return t.id; };
+  const a = await mk(u.id), b = await mk(u.id), far = await mk(other.id), em = await mk(u.id, { service: 'emergency' }); let day = (await h.call(A, 'GET', '/tickets/' + a)).target_date;
+  day = (await db()`select ${day}::date + 21 d`)[0].d; await db()`update tickets set target_date = ${day} where id = any(${[a, b, em]}::uuid[])`;   // 用没有其他单的日子
+  eq((await h.call(A, 'POST', '/itineraries/auto', { date: day })).assigned, 0);
+  const { name_zh, name_en, areas, weekday, daily_cap } = z; await h.call(A, 'PATCH', '/zones/' + z.id, { name_zh, name_en, areas, weekday, daily_cap, active: true, technician_id: T2.id });
+  const oz = (await h.call(o.tok, 'GET', '/service-info')).zones[4]; eq(oz.technician_name, undefined);   // 屋主看不到内部安排
+  await h.call(A, 'PUT', '/itineraries', { date: day, technician_id: T2.id, ticket_ids: [b] });
+  const r = await h.call(A, 'POST', '/itineraries/auto', { date: day }); eq(r.assigned, 1); eq((await h.call(A, 'POST', '/itineraries/auto', { date: day })).assigned, 0);
+  const st = (await h.call(T2.tok, 'GET', '/itineraries?date=' + day))[0].stops; eq(st.map((x: any) => x.ticket_id).join(), [b, a].join());
+  for (const x of [far, em]) eq((await h.call(A, 'GET', '/tickets/' + x)).status, 'to_schedule');
+  // 每晚由系统自动执行（没有登入的人）
+  const c = await mk(u.id), { autoDispatch } = await import('../src/tickets.ts'); await db()`update tickets set target_date = ${day} where id = ${c}`; eq((await autoDispatch(null, day)).assigned, 1);
+  const last = (await h.call(A, 'GET', '/itineraries?date=' + day)).find((x: any) => x.technician_id === T2.id); eq(last.stops.length, 3); eq(last.updated_by_name, null);
 });
 
 test('月报数字和明细一致；屋主不能看别人的', async () => {
@@ -535,3 +592,4 @@ test('没有环境变数时由 Vault 读取钥匙；没有钥匙就拒绝保存�
   eq((await h.app.request('/api/cron', { method: 'POST', headers: { 'x-cron-secret': 'v'.repeat(64) } })).status, 200);
   process.env.CRON_SECRET = old;
 });
+

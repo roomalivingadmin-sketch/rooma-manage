@@ -3,7 +3,7 @@ import type { ReactNode } from 'react';
 import { Act, L, Load, dmy, rm, saveBlob, today, useGet, useMe } from './lib.tsx';
 
 // 正式英文单据：版面和 ROOMA LIVING 租客系统的收据、屋主月结单一致。永远白底，不跟暗色画面。
-const KIND: Record<string, string> = { membership: 'Membership', labor: 'Labour', material: 'Material', special_labor: 'Labour (quoted)', special_material: 'Material (quoted)', no_access: 'Call-out fee', late_fee: 'Late fee', repair: 'Repair' };
+const KIND: Record<string, string> = { membership: 'Membership', labor: 'Labour', material: 'Material', special_labor: 'Labour (quoted)', special_material: 'Material (quoted)', no_access: 'Call-out fee', late_fee: 'Late fee', non_member: 'Non-member surcharge', repair: 'Repair' };
 const PLAN: Record<string, string> = { M12: '12-month plan', M6: '6-month plan', T3: '3-month trial plan', M3: '3-month plan', M1: '1-month plan' };
 const line = (i: any) => i.kind === 'membership' && i.calc ? `ROOMA MANAGE membership, ${PLAN[i.calc.plan] ?? i.calc.plan}${i.calc.of > 1 ? `, month ${i.calc.installment} of ${i.calc.of}` : ''} (${dmy(i.calc.start)} to ${dmy(i.calc.end)})`
   : i.kind === 'late_fee' && i.calc ? `Late fee (due ${dmy(i.calc.due_date)}, added ${dmy(i.calc.applied_on)}, charged once only)` : i.kind === 'no_access' ? 'Call-out fee (technician attended but could not enter)' : `${i.calc?.en || i.calc?.ms || i.description}`;

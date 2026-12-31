@@ -16,7 +16,7 @@ export async function boot(name: string) {
   Object.assign(process.env, { APP_ENV: 'development', EMAIL_MODE: 'capture', DATABASE_URL: await freshDb(name), APP_URL: 'https://app.test', ALLOWED_ORIGINS: 'https://app.test',
     DATA_KEY: Buffer.alloc(32, 7).toString('base64'), CRON_SECRET: 'x'.repeat(40) });
   const { makeApp } = await import('../src/app.ts'), core = await import('../src/core.ts'), { stores } = await import('../src/storage.ts'), { outbox } = await import('../src/mail.ts'), money = await import('../src/money.ts'), units = await import('../src/units.ts');
-  const mem = () => { const m = new Map<string, Uint8Array>(); return { m, async put(k: string, d: Uint8Array) { m.set(k, d); }, async get(k: string) { return m.get(k) ?? null; }, async del(k: string) { m.delete(k); } }; };
+  const mem = () => { const m = new Map<string, Uint8Array>(); return { m, async put(k: string, d: Uint8Array) { m.set(k, d); }, async get(k: string) { return m.get(k) ?? null; }, async del(k: string) { m.delete(k); }, async signPut(k: string) { return 'mem:' + k; }, async signGet(k: string) { return 'mem:' + k; } }; };
   const main = mem(), backup = mem(), second = mem();
   stores.main = main; stores.backup = backup; stores.second = second;
   const app = makeApp('/api');

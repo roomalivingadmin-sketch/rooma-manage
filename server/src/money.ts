@@ -64,7 +64,7 @@ money.get('/bills/:id', async c => {
   const [x] = await t`select x.name unit_name, x.address, o.name owner_name, o.phone owner_phone, o.lang owner_lang from units x join users o on o.id = x.owner_id where x.id = ${b.unit_id}`;
   const [k] = await t`select t.id ticket_id, t.no ticket_no, t.location, t.description ticket_description from tickets t where t.id = ${b.ticket_id} or t.id = (select ticket_id from visits where id = ${b.visit_id})`;
   return c.json({ ...b, ...x, ...(k ?? {}), overdue: b.status === 'awaiting_payment' && b.due_date < await today(t),
-    items: await t`select * from bill_items where bill_id = ${b.id} order by array_position(array['membership','labor','special_labor','material','special_material','no_access','late_fee'], kind)`,
+    items: await t`select * from bill_items where bill_id = ${b.id} order by array_position(array['membership','labor','special_labor','material','special_material','non_member','no_access','late_fee'], kind)`,
     payments: await t`select p.*, r.name reviewed_by_name, (select json_agg(json_build_object('id', f.id, 'mime', f.mime)) from files f where f.payment_id = p.id) files from payments p left join users r on r.id = p.reviewed_by where p.bill_id = ${b.id} order by p.submitted_at desc`,
     bank_details: await setting(t, 'bank_details'), company: await company(t) });
 });
@@ -98,6 +98,7 @@ money.post('/bills', need('admin'), async c => {
       if (k.quote) for (const [q, s] of [['special_labor', k.quote.labor_sen], ['special_material', k.quote.material_sen]] as const)
         if (s > 0) lines.push({ kind: q, description: k.quote.description, qty: 1, unit_sen: s, amount_sen: s });
       if (!lines.length) throw conflict('nothing_to_bill');
+      if (!x.member && !x.is_warranty) { const fee: number = await setting(t, 'non_member_sen'); if (fee > 0) lines.push({ kind: 'non_member', description: '非会员附加费', qty: 1, unit_sen: fee, amount_sen: fee, calc: { en: 'Non-member surcharge', ms: 'Caj bukan ahli' } }); }
       ref = x; link = { ticket_id: x.id };
     } else return await billNoAccess(t, c, uuid(b, 'visit_id'));
     const d = await today(t);
@@ -156,7 +157,7 @@ money.post('/bills/:id/payments', need('owner'), async c => {
   return c.json({ ok: true });
 });
 
-const CAT: Record<string, string> = { labor: 'repair_labor', special_labor: 'repair_labor', material: 'repair_material', special_material: 'repair_material', no_access: 'no_access', membership: 'membership', late_fee: 'late_fee' };
+const CAT: Record<string, string> = { labor: 'repair_labor', special_labor: 'repair_labor', material: 'repair_material', special_material: 'repair_material', no_access: 'no_access', membership: 'membership', late_fee: 'late_fee', non_member: 'non_member' };
 
 /** 到款后算出师傅应得：工钱和空单费按那次上门时的比例；师傅先付的材料全数归还。逾期费不分。 */
 async function techPayouts(t: Sql, bill: any) {
@@ -293,8 +294,31 @@ const payoutList = (t: Sql, tech: string | null) => t`select p.id, p.kind, p.tec
   from payouts p join users u on u.id = p.technician_id join bills b on b.id = p.bill_id left join visits v on v.id = b.visit_id join tickets k on k.id = coalesce(b.ticket_id, v.ticket_id) join units x on x.id = k.unit_id
   where p.status <> 'void' ${tech ? t`and p.technician_id = ${tech}` : t``} order by p.status = 'paid', p.created_at desc limit 500`;
 money.get('/finance/payouts', async c => c.json(await payoutList(db(), null)));
-/** 师傅看自己的收入 */
-money.get('/my/payouts', need('technician'), async c => c.json({ share_bp: me(c).share_bp, payouts: await payoutList(db(), me(c).id) }));
+/** 每一笔工钱：哪天、什么单位、做什么、工钱多少、师傅得多少、付了没有。屋主还没付款的也列出（预计）。 */
+money.get('/wages', need('admin', 'technician'), async c => {
+  const u = me(c), t = db(), m = c.req.query('month') ?? '', who = u.role === 'technician' ? u.id : c.req.query('technician_id');
+  if (!/^20\d\d-(0[1-9]|1[0-2])$/.test(m)) throw bad('field_invalid', { field: 'month' });
+  if (who && !isUuid(who)) throw bad('field_invalid', { field: 'technician_id' });
+  const rows = await t`select v.id, v.kind, v.visited_at, h.name technician_name, k.id ticket_id, k.no ticket_no, k.location, k.is_warranty, x.name unit_name, b.no bill_no, coalesce(b.status, 'none') bill_status, coalesce(v.tech_bp, h.share_bp) share_bp,
+      case when v.kind = 'repair' then coalesce((select json_agg(json_build_object('code', i.code, 'name', i.name, 'qty', i.qty, 'amount_sen', i.amount_sen) order by i.id) from (select ti.id, pi.code, ti.name, ti.qty, ti.amount_sen from ticket_items ti left join price_items pi on pi.id = ti.price_item_id where ti.ticket_id = k.id and ti.kind = 'labor') i), '[]') else '[]' end items,
+      case when v.kind = 'no_access' then coalesce((select sum(amount_sen)::int from bill_items where bill_id = b.id and kind = 'no_access'), 0)
+        else (select coalesce(sum(amount_sen), 0)::int from ticket_items where ticket_id = k.id and kind = 'labor') + coalesce((select labor_sen from approvals where ticket_id = k.id and kind = 'special_quote' and status = 'approved' order by decided_at desc limit 1), 0) end base_sen,
+      case when v.kind = 'repair' then (select coalesce(sum(amount_sen), 0)::int from ticket_items where ticket_id = k.id and kind = 'material' and paid_by = 'technician') else 0 end material_sen,
+      (select json_agg(json_build_object('kind', p.kind, 'amount_sen', p.amount_sen, 'status', p.status)) from payouts p where p.bill_id = b.id and p.technician_id = v.technician_id and p.status <> 'void') payouts
+    from visits v join users h on h.id = v.technician_id join tickets k on k.id = v.ticket_id join units x on x.id = k.unit_id
+      left join bills b on b.status <> 'void' and ((v.kind = 'repair' and b.ticket_id = k.id) or (v.kind = 'no_access' and b.visit_id = v.id))
+    where v.status = 'approved' and to_char(v.visited_at at time zone 'Asia/Kuala_Lumpur', 'YYYY-MM') = ${m} ${who ? t`and v.technician_id = ${who}` : t``} order by v.visited_at, v.id`;
+  const out = rows.map(r => {
+    const pay = (k: string[]) => (r.payouts ?? []).filter((p: any) => k.includes(p.kind)).reduce((a: number, p: any) => a + p.amount_sen, 0), done = !!r.payouts?.length;
+    const share_sen = done ? pay(['tech_labor', 'tech_no_access']) : Math.round(r.base_sen * r.share_bp / 10000), material_sen = done ? pay(['tech_material']) : r.material_sen;
+    const state = r.is_warranty && !r.base_sen ? 'warranty' : done ? (r.payouts.every((p: any) => p.status === 'paid') ? 'paid' : 'due') : r.bill_status === 'none' ? 'unbilled' : 'waiting_owner';
+    const { payouts, ...x } = r; return { ...x, share_sen, material_sen, company_sen: r.base_sen - share_sen, state };
+  });
+  const sum = (k: string, f = (_: any) => true) => out.filter(f).reduce((a, r: any) => a + r[k], 0), total = (f: (r: any) => boolean) => sum('share_sen', f) + sum('material_sen', f);
+  // 不分月份：屋主已付款、公司还没付给师傅的总数
+  const [{ owed_sen }] = await t`select coalesce(sum(amount_sen), 0)::int owed_sen from payouts where status = 'pending' ${who ? t`and technician_id = ${who}` : t``}`;
+  return c.json({ month: m, share_bp: u.share_bp, owed_sen, rows: out, base_sen: sum('base_sen'), share_sen: sum('share_sen'), company_sen: sum('company_sen'), material_sen: sum('material_sen'), paid_sen: total(r => r.state === 'paid'), due_sen: total(r => r.state === 'due'), waiting_sen: total(r => ['waiting_owner', 'unbilled'].includes(r.state)) });
+});
 /** 一次付给同一位师傅多笔 */
 money.post('/finance/payouts/pay', async c => {
   const b = await body(c), ids = uuids(b, 'ids', 300); if (!ids.length) throw bad('field_required', { field: 'ids' });
@@ -325,7 +349,7 @@ money.get('/reports/owner', need('admin', 'owner'), async c => {
   const bl = await t`select b.id, b.no, b.kind, b.status, b.issue_date, b.due_date, b.total_sen, x.name unit_name, k.no ticket_no,
       (select coalesce(sum(amount_sen), 0)::int from bill_items i where i.bill_id = b.id and i.kind in ('material','special_material')) material_sen,
       (select coalesce(sum(amount_sen), 0)::int from bill_items i where i.bill_id = b.id and i.kind in ('labor','special_labor')) labor_sen,
-      (select coalesce(sum(amount_sen), 0)::int from bill_items i where i.bill_id = b.id and i.kind in ('no_access','late_fee')) other_sen, b.installment, b.cover_from, b.cover_to
+      (select coalesce(sum(amount_sen), 0)::int from bill_items i where i.bill_id = b.id and i.kind in ('no_access','late_fee','non_member')) other_sen, b.installment, b.cover_from, b.cover_to
     from bills b join units x on x.id = b.unit_id left join visits v on v.id = b.visit_id left join tickets k on k.id = coalesce(b.ticket_id, v.ticket_id)
     where b.owner_id = ${owner} and b.status <> 'void' and b.issue_date >= ${m} and b.issue_date < ${m}::date + interval '1 month' order by b.issue_date, b.no`;
   const paid = await t`select p.receipt_no, p.amount_sen, b.paid_on, b.no bill_no, b.kind, x.name unit_name from payments p join bills b on b.id = p.bill_id join units x on x.id = b.unit_id

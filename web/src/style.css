@@ -76,3 +76,7 @@ dialog{border:0;border-radius:14px;padding:1.2rem;width:min(560px,calc(100vw - 1
 @media (max-width:699px){.topbar .who{display:none}}
 @media (min-width:700px){.topbar .hr{border-top:0;padding-top:0}}
 .pick-list{max-height:min(60dvh,560px);overflow:auto}.pickrow{display:flex;gap:.7rem;align-items:center;width:100%;text-align:left;border:0;border-bottom:1px solid var(--line);background:var(--card);padding:.7rem .8rem;min-height:50px;cursor:pointer}.pickrow:hover{background:var(--bg)}.pickrow b{min-width:2.6rem;color:var(--pri)}
+
+.photos .vid{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:.15rem;color:var(--ink,inherit)}.vid i{font-style:normal;font-size:1.5rem;color:var(--accent)}video{display:block;width:100%;max-height:70vh;background:#000;border-radius:8px}.wage{border-bottom:1px solid var(--line);padding:.75rem 0}.wage:last-child{border:0}.wage p{margin:.15rem 0}.wage .row{flex-wrap:wrap;gap:.3rem .8rem}.wage .grow{flex:1 1 230px;min-width:0}
+@media print{.wage{break-inside:avoid}}
+.photos .modal button,.photos dialog button,.photos [role=dialog] button{width:auto;height:auto;border-radius:9px;display:inline-flex;padding:.45rem .9rem;background:var(--card);font-size:.95rem}

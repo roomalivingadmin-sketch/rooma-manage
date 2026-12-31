@@ -1,5 +1,5 @@
 import { Hono } from 'hono';
-import { audit, body, db, int, me, need, notFound, pid, setting, str, tx } from './core.ts';
+import { audit, body, db, int, me, need, notFound, pid, setting, str, tx, uuid } from './core.ts';
 import type { Body, Sql } from './core.ts';
 
 export const zones = new Hono();
@@ -25,12 +25,12 @@ export async function planTicket(t: Sql, x: any) {
 
 /** 屋主报修前要知道的：各区上门日、等候规则、公司电话（开锁转介用） */
 zones.get('/service-info', need('admin', 'owner', 'technician'), async c => {
-  const t = db(), zs = await t`select id, name_zh, name_en, areas, weekday, daily_cap, active from zones ${me(c).role === 'admin' ? t`` : t`where active`} order by active desc, sort, weekday`;
+  const t = db(), zs = await t`select id, name_zh, name_en, areas, weekday, daily_cap, active${me(c).role === 'admin' ? t`, technician_id, (select name from users u where u.id = zones.technician_id) technician_name` : t``} from zones ${me(c).role === 'admin' ? t`` : t`where active`} order by active desc, sort, weekday`;
   const out = [];
   for (const z of zs) out.push({ ...z, ...(me(c).role === 'technician' ? {} : { next_date: await nextZoneDate(t, z.id) }) });
-  return c.json({ zones: out, no_access_sen: await setting(t, 'no_access_sen'), wait_min: await setting(t, 'no_access_wait_min'), company_phone: await setting(t, 'company_phone') });
+  return c.json({ zones: out, no_access_sen: await setting(t, 'no_access_sen'), non_member_sen: await setting(t, 'non_member_sen'), warranty_days: await setting(t, 'warranty_days'), warranty_free_visits: await setting(t, 'warranty_free_visits'), wait_min: await setting(t, 'no_access_wait_min'), company_phone: await setting(t, 'company_phone') });
 });
-const read = (b: Body) => ({ name_zh: str(b, 'name_zh', { max: 40 }), name_en: str(b, 'name_en', { opt: true, max: 40 }), areas: str(b, 'areas', { opt: true, max: 300 }), weekday: int(b, 'weekday', 1, 7), daily_cap: int(b, 'daily_cap', 1, 30), active: b.active !== false });
+const read = (b: Body) => ({ name_zh: str(b, 'name_zh', { max: 40 }), name_en: str(b, 'name_en', { opt: true, max: 40 }), areas: str(b, 'areas', { opt: true, max: 300 }), weekday: int(b, 'weekday', 1, 7), daily_cap: int(b, 'daily_cap', 1, 30), technician_id: b.technician_id ? uuid(b, 'technician_id') : null, active: b.active !== false });
 zones.post('/zones', need('admin'), async c => {
   const n = read(await body(c));
   return c.json(await tx(async t => {

@@ -1,7 +1,9 @@
 import { AwsClient } from 'aws4fetch';
 import { env } from './core.ts';
 
-export interface Store { put(key: string, data: Uint8Array, mime: string): Promise<void>; get(key: string): Promise<Uint8Array | null>; del(key: string): Promise<void> }
+export interface Store { put(key: string, data: Uint8Array, mime: string): Promise<void>; get(key: string): Promise<Uint8Array | null>; del(key: string): Promise<void>;
+  /** 短时间有效的直接上传／观看网址（视频用，不经过后端） */
+  signPut?(key: string): Promise<string>; signGet?(key: string, seconds: number): Promise<string> }
 
 /** Supabase 私有 bucket。只有后端的 secret key 能读写。 */
 export const supabaseStore = (bucket: string): Store => {
@@ -15,7 +17,14 @@ export const supabaseStore = (bucket: string): Store => {
     const k = key(); // 新式 sb_secret_ key 只放 apikey；旧式 JWT 也要放 Authorization
     return k.startsWith('sb_') ? { apikey: k } : { apikey: k, authorization: `Bearer ${k}` };
   };
+  const sign = async (path: string, body: any, field: string) => {
+    const r = await fetch(`${env('SUPABASE_URL')}/storage/v1/object/${path}`, { method: 'POST', headers: { ...h(), 'content-type': 'application/json' } as any, body: JSON.stringify(body) });
+    if (!r.ok) throw new Error(`storage sign ${r.status} ${await r.text()}`);
+    return `${env('STORAGE_PUBLIC_URL') ?? env('SUPABASE_URL')}/storage/v1${(await r.json() as any)[field]}`;
+  };
   return {
+    signPut: k => sign(`upload/sign/${bucket}/${k}`, {}, 'url'),
+    signGet: (k, expiresIn) => sign(`sign/${bucket}/${k}`, { expiresIn }, 'signedURL'),
     async put(k, data, mime) {
       const r = await fetch(base + k, { method: 'POST', headers: { ...h(), 'content-type': mime, 'x-upsert': 'true' } as any, body: data as BodyInit });
       if (!r.ok) throw new Error(`storage put ${r.status} ${await r.text()}`);
@@ -58,3 +67,15 @@ export const stores = {
 export const mainStore = () => (stores.main ??= supabaseStore(env('BUCKET_FILES') ?? 'rooma-files'));
 export const backupStore = () => (stores.backup ??= supabaseStore(env('BUCKET_BACKUP') ?? 'rooma-backup'));
 export const secondStore = () => (stores.second === undefined ? (stores.second = s3Store()) : stores.second);
+
+/** 每天自检一次：直接上传 → 直接观看 → 删除，确保视频功能正常 */
+export async function mediaCheck(): Promise<string> {
+  const s = mainStore(), k = 'check/' + crypto.randomUUID() + '.txt';
+  if (!s.signPut || !s.signGet) return 'skipped';
+  try {
+    const up = await fetch(await s.signPut(k), { method: 'PUT', headers: { 'content-type': 'text/plain' }, body: 'rooma' }); await up.body?.cancel();
+    if (!up.ok) return 'upload ' + up.status;
+    const r = await fetch(await s.signGet(k, 60), { headers: { range: 'bytes=0-1' } }), text = await r.text();
+    return r.status === 206 && text === 'ro' ? 'ok' : `read ${r.status}`;
+  } catch (e) { return (e as Error).message.slice(0, 200); } finally { await s.del(k).catch(() => {}); }
+}

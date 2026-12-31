@@ -75,7 +75,9 @@ units.get('/units', async c => {
             'total_sen', b.total_sen, 'overdue', b.status = 'awaiting_payment' and b.due_date < today()) order by b.installment, b.created_at), '[]') from bills b where b.period_id = p.id)) order by p.start_date desc, p.created_at desc)
         from service_periods p where p.unit_id = x.id) periods,
       exists(select 1 from service_periods p where p.unit_id = x.id and p.status = 'active' and today() between p.start_date and p.end_date) in_service,
-      exists(select 1 from bills b where b.unit_id = x.id and b.kind = 'membership' and b.status = 'awaiting_payment' and b.due_date < today()) fee_overdue
+      exists(select 1 from bills b where b.unit_id = x.id and b.kind = 'membership' and b.status = 'awaiting_payment' and b.due_date < today()) fee_overdue,
+      (exists(select 1 from service_periods p where p.unit_id = x.id and p.status = 'active' and today() between p.start_date and p.end_date)
+        and not exists(select 1 from bills b where b.unit_id = x.id and b.kind = 'membership' and b.status = 'awaiting_payment' and b.due_date < today())) member
     from units x join users o on o.id = x.owner_id ${u.role === 'owner' ? db()`where x.owner_id = ${u.id}` : db()``} order by x.created_at`);
 });
 
@@ -221,3 +223,7 @@ units.post('/rewards/:id/use', need('owner'), async c => {
     return { end_date: p.end_date };
   }));
 });
+
+/** 会员价：单位有生效中的配套，而且会员费没有逾期 */
+export const isMember = async (t: Sql, unitId: string): Promise<boolean> => (await t`select exists(select 1 from service_periods where unit_id = ${unitId} and status = 'active' and today() between start_date and end_date)
+  and not exists(select 1 from bills where unit_id = ${unitId} and kind = 'membership' and status = 'awaiting_payment' and due_date < today()) ok`)[0].ok;

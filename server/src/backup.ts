@@ -33,8 +33,10 @@ const countTables = (t: Record<string, any[]>) => Object.fromEntries(Object.entr
 export async function copyFiles(limit = 25) {
   const second = secondStore();
   const rows = await db()`select * from files where backed_up_at is null ${second ? db()`or secondary_at is null` : db()``} order by created_at limit ${limit}`;
-  let failed = 0;
+  let failed = 0, bytes = 0, done = 0;
   for (const f of rows) {
+    if (done && bytes + f.size > 120e6) break;   // 视频较大：分多次做，避免一次用太多记忆体和时间
+    bytes += f.size; done++;
     try {
       const d = await mainStore().get(f.key) ?? await backupStore().get('files/' + f.key);
       if (!d || await sha256(d) !== f.sha256) throw new Error('missing or damaged ' + f.key);
@@ -43,14 +45,16 @@ export async function copyFiles(limit = 25) {
     } catch (e) { failed++; console.error('file backup failed', f.id, e); }
   }
   const [{ n }] = await db()`select count(*)::int n from files where backed_up_at is null ${second ? db()`or secondary_at is null` : db()``}`;
-  return { copied: rows.length - failed, failed, remaining: n };
+  return { copied: done - failed, failed, remaining: n };
 }
 
 /** 校验照片：逐张比对 SHA-256；主空间遗失或损坏时由备份修复 */
 export async function verifyFiles(after: string | null, limit = 25) {
   const rows = await db()`select * from files ${after ? db()`where id > ${after}` : db()``} order by id limit ${limit}`;
-  let ok = 0; const repaired: string[] = [], broken: string[] = [];
+  let ok = 0, bytes = 0, last: string | null = null; const repaired: string[] = [], broken: string[] = [];
   for (const f of rows) {
+    if (last && bytes + f.size > 120e6) return { ok, repaired, broken, next: last };
+    bytes += f.size; last = f.id;
     const d = await mainStore().get(f.key);
     if (d && await sha256(d) === f.sha256) { ok++; continue; }
     let good: Uint8Array | null = null;

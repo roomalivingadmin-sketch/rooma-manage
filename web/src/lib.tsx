@@ -41,7 +41,7 @@ export const errText = (e: any): string => {
     password_wrong: L('你的密码不正确。', 'Kata laluan anda salah.', 'Your password is wrong.'),
     referral_not_found: L('找不到这个介绍码。请检查，或留空。', 'Kod rujukan tidak dijumpai. Semak atau kosongkan.', 'Referral code not found. Check it or leave it blank.'),
     email_exists: L('这个 Email 已有账户，请直接登入，或向管理员索取密码重设链接。', 'E-mel ini sudah ada akaun. Log masuk atau minta admin tetapkan semula.', 'This email already has an account. Log in, or ask the admin for a reset link.'),
-    photo_required: L('请先加照片。', 'Sila tambah gambar dahulu.', 'Add a photo first.'), receipt_required: L('请先加转账收据。', 'Sila tambah resit dahulu.', 'Add the receipt first.'),
+    photo_required: L('请先加照片或视频。', 'Sila tambah gambar atau video dahulu.', 'Add a photo or video first.'), video_too_large: L('视频太大，最多 50 MB。请拍短一点（约 30 秒）再试。', 'Video terlalu besar, maksimum 50 MB. Rakam lebih pendek.', 'The video is over 50 MB. Record a shorter one (about 30 seconds).'), video_type: L('这个视频格式不支援，请用手机相机拍的视频。', 'Format video tidak disokong.', 'This video format is not supported. Use one from your phone camera.'), video_failed: L('视频传不上，请再试；信号弱可先传照片。', 'Video gagal dimuat naik. Cuba lagi atau hantar gambar.', 'The video did not upload. Try again, or send photos if the signal is weak.'), receipt_required: L('请先加转账收据。', 'Sila tambah resit dahulu.', 'Add the receipt first.'),
     file_type: L('只接受 JPG、PNG、WebP 照片；收据也可用 PDF。', 'Hanya JPG, PNG, WebP; resit boleh PDF.', 'Only JPG, PNG, WebP; receipts can be PDF.'), file_too_large: L('档案太大，最多 10 MB。', 'Fail terlalu besar, maksimum 10 MB.', 'File too large, 10 MB maximum.'),
     start_in_past: L('开始日期不能早过今天。', 'Tarikh mula tidak boleh sebelum hari ini.', 'Start date cannot be before today.'),
     trial_used: L('体验配套每间单位只可以用一次，请选其他配套。', 'Pelan percubaan sekali sahaja bagi setiap unit.', 'The trial can be used once per unit. Choose another plan.'), claim_off: L('师傅自行接单还没有开通。', 'Ambil kerja sendiri belum dibuka.', 'Taking jobs yourself is not available yet.'),
@@ -52,7 +52,7 @@ export const errText = (e: any): string => {
     wrong_status: L('状态已改变，请刷新后再试。', 'Status telah berubah. Muat semula.', 'The status has changed. Refresh and try again.'), already_taken: L('这张工单已被接手或已改变。', 'Kerja ini telah diambil.', 'This job was already taken.'),
     quote_pending: L('屋主还未同意报价，不能施工。', 'Pemilik belum bersetuju dengan sebut harga.', 'The owner has not agreed to the quote yet.'), material_consent_required: L('材料费超过上限，屋主同意后才能继续。', 'Kos bahan melebihi had. Perlu persetujuan pemilik.', 'Material cost is over the limit. The owner must agree first.'),
     items_required: L('请先填维修项目。', 'Isi item pembaikan dahulu.', 'Fill in the repair items first.'), not_verified: L('管理员核对后才能开账单。', 'Perlu disahkan sebelum bil dibuat.', 'Must be verified before billing.'), nothing_to_bill: L('没有可收费的项目。', 'Tiada item untuk dibilkan.', 'Nothing to bill.'), already_billed: L('已经开过账单。', 'Bil sudah dibuat.', 'Already billed.'),
-    warranty_limit: L('免费返修已用完，请另开收费报修。', 'Lawatan percuma telah habis. Buat laporan berbayar.', 'Free return visits are used up. Make a new paid report.'), warranty_expired: L('保固期已过。', 'Tempoh jaminan tamat.', 'The warranty has expired.'), warranty_open: L('上一次返修还未完成。', 'Lawatan semula sebelum ini belum selesai.', 'The last return visit is not finished yet.'), warranty_no_charge: L('保固返修不收费，不用填收费项目。', 'Jaminan percuma, tiada caj.', 'Warranty visits are free. No items needed.'),
+    warranty_limit: L('免费再上门已用完，请另开收费报修。', 'Lawatan percuma telah habis. Buat laporan berbayar.', 'The free return visit has been used. Make a new paid report.'), warranty_expired: L('免费再上门的期限已过，请另开收费报修。', 'Tempoh lawatan percuma telah tamat.', 'The free return period has ended. Make a new paid report.'), warranty_open: L('上一次返修还未完成。', 'Lawatan semula sebelum ini belum selesai.', 'The last return visit is not finished yet.'), warranty_no_charge: L('免费再上门不收费，不用填收费项目。', 'Jaminan percuma, tiada caj.', 'Warranty visits are free. No items needed.'),
     amount_mismatch: L('到款金额和账单总额不同，请退回并联络屋主。', 'Jumlah tidak sama dengan bil.', 'The amount does not match the bill total.'), payout_paid: L('这张账单的款项已付给师傅，请先到收支冲销那笔。', 'Upah telah dibayar. Batalkan dahulu di kewangan.', 'Staff labour was already paid out. Reverse that entry first.'), reverse_from_bill: L('这笔来自账单，请到账单页冲销到款。', 'Batalkan dari halaman bil.', 'Reverse this from the bill page.'),
     stop_started: L(`${i.no ?? ''} 已开始施工，不能移出行程。`, `${i.no ?? ''} telah bermula, tidak boleh dikeluarkan.`, `${i.no ?? ''} has started and cannot be removed.`), split_total: L('比例加起来必须是 100%。', 'Jumlah mesti 100%.', 'Shares must add up to 100%.'), code_exists: L('编号已存在。', 'Kod sudah wujud.', 'Code already exists.'), staff_in_split: L('这位员工还在工钱分配规则内，请先改规则。', 'Staf ini masih dalam peraturan pembahagian.', 'This person is still in the split rule. Change it first.'),
     backup_damaged: L('备份档损坏，没有还原。', 'Sandaran rosak. Tiada pemulihan dibuat.', 'Backup is damaged. Nothing was restored.'), backup_invalid: L('这不是有效的 ROOMA MANAGE 备份档。', 'Fail sandaran tidak sah.', 'Not a valid ROOMA MANAGE backup file.'), not_found: L('找不到资料。', 'Tidak dijumpai.', 'Not found.'), forbidden: L('没有权限。', 'Tiada kebenaran.', 'No permission.'),
@@ -134,13 +134,19 @@ export function Reason({ label, cls = 'danger sm', text, field = L('原因', 'Se
   return <Pop label={label} cls={cls}>{close => <Form submit={label} onSubmit={async () => { await run(r); close(); }}>{text && <p>{text}</p>}<Field label={field}><textarea required value={r} onChange={e => set(e.target.value)} /></Field></Form>}</Pop>;
 }
 
+/** 视频：按了才取得观看网址（10 分钟有效），不会一打开页面就下载 */
+function Video({ id }: { id: string }) {
+  const [u, set] = useState(''), [bad, setBad] = useState(''), name = L('播放视频', 'Main video', 'Play video');
+  return <><button type="button" className="vid" aria-label={name} onClick={async () => { setBad(''); try { set((await api('GET', `/files/${id}/link`)).url); } catch (e) { setBad(errText(e)); } }}><i aria-hidden="true">▶</i>{bad ? '×' : L('视频', 'Video', 'Video')}</button>
+    {u && <Modal big close={() => set('')}><video src={u} controls playsInline preload="metadata" onError={() => setBad(L('这个装置播不了，请按下面的链接打开。', 'Tidak dapat dimainkan di sini. Buka pautan di bawah.', 'This device cannot play it here. Open it with the link below.'))} />{bad && <div className="note">{bad}</div>}<p><a href={u} target="_blank" rel="noopener">{L('在新页打开', 'Buka di tab baharu', 'Open in a new tab')}</a></p></Modal>}</>;
+}
 export function Photo({ id, pdf }: { id: string; pdf?: boolean }) {
   const [u, set] = useState(''), [big, setBig] = useState(false), [bad, setBad] = useState(false);
   useEffect(() => { let url = '', live = true; raw('GET', '/files/' + id).then(r => r.blob()).then(b => { url = URL.createObjectURL(b); live ? set(url) : URL.revokeObjectURL(url); }, () => live && setBad(true)); return () => { live = false; if (url) URL.revokeObjectURL(url); }; }, [id]);
   if (pdf) return u ? <a className="ph" href={u} target="_blank" rel="noopener">PDF</a> : <span className="ph">…</span>;
   return <><button type="button" onClick={() => u && setBig(true)} aria-label={L('放大照片', 'Besarkan gambar', 'Enlarge photo')}>{u ? <img src={u} alt="" /> : bad ? '×' : '…'}</button>{big && <Modal big close={() => setBig(false)}><img src={u} alt="" /></Modal>}</>;
 }
-export const Photos = ({ files }: { files: any[] }) => <div className="photos">{files.map(f => <Photo key={f.id} id={f.id} pdf={f.mime === 'application/pdf'} />)}</div>;
+export const Photos = ({ files }: { files: any[] }) => <div className="photos">{files.map(f => f.mime?.startsWith('video/') ? <Video key={f.id} id={f.id} /> : <Photo key={f.id} id={f.id} pdf={f.mime === 'application/pdf'} />)}</div>;
 
 /** 上传前缩小照片；重新编码同时移除照片内的 GPS 位置 */
 async function shrink(f: File): Promise<Blob> {
@@ -151,16 +157,24 @@ async function shrink(f: File): Promise<Blob> {
     return await new Promise((ok, no) => c.toBlob(x => (x ? ok(x) : no()), 'image/jpeg', 0.85));
   } catch { throw new Err('file_type'); }
 }
+const MAX_VIDEO = 50 * 1024 * 1024;
+/** 视频直接传到私有空间，显示进度；传完由后端核对 */
+async function sendVideo(f: File, kind: string, prog: (n: number) => void): Promise<string> {
+  if (f.size > MAX_VIDEO) throw new Err('video_too_large');
+  const { id, url } = await api('POST', '/files/video', { kind, size: f.size });
+  await new Promise<void>((ok, no) => { const x = new XMLHttpRequest(); x.open('PUT', url); x.setRequestHeader('content-type', f.type || 'video/mp4'); x.upload.onprogress = e => e.lengthComputable && prog(Math.round(e.loaded / e.total * 100)); x.onload = () => (x.status < 300 ? ok() : no(new Err('video_failed'))); x.onerror = () => no(new Err('network')); x.send(f); });
+  return (await api('POST', '/files/video/finish', { id })).id;
+}
 export function Upload({ kind, ids, set, label, pdf }: { kind: string; ids: string[]; set: (f: (x: string[]) => string[]) => void; label: string; pdf?: boolean }) {
-  const [busy, setBusy] = useState(0), [err, setErr] = useState('');
+  const [busy, setBusy] = useState(0), [err, setErr] = useState(''), [pct, setPct] = useState(-1), [vids, setVids] = useState<string[]>([]), video = kind === 'issue' || kind === 'work';
   const max = kind === 'receipt' ? 3 : kind === 'announcement' ? 5 : 10;
   return <div style={{ marginBottom: '.8rem' }}><div className="b" style={{ fontSize: '.95rem' }}>{label}</div>
-    <div className="photos">{ids.map(i => <span className="ph" key={i}><Photo id={i} /><button type="button" className="x" aria-label={L('移除', 'Buang', 'Remove')} onClick={() => set(x => x.filter(y => y !== i))}>×</button></span>)}{busy > 0 && <span className="ph">{L('上传中…', 'Memuat naik…', 'Uploading…')}</span>}</div>
-    <label className="btn sm pick" aria-disabled={busy > 0 || ids.length >= max}>{kind === 'receipt' ? L('选收据', 'Pilih resit', 'Choose receipt') : L('拍照或选照片', 'Ambil / pilih gambar', 'Take or choose photos')}<input type="file" multiple disabled={busy > 0 || ids.length >= max} accept={'image/*' + (pdf ? ',application/pdf' : '')} onChange={async e => {
+    <div className="photos">{ids.map(i => <span className="ph" key={i}>{vids.includes(i) ? <Video id={i} /> : <Photo id={i} />}<button type="button" className="x" aria-label={L('移除', 'Buang', 'Remove')} onClick={() => set(x => x.filter(y => y !== i))}>×</button></span>)}{busy > 0 && <span className="ph" role="status">{L('上传中…', 'Memuat naik…', 'Uploading…')}{pct >= 0 && ` ${pct}%`}</span>}</div>
+    <label className="btn sm pick" aria-disabled={busy > 0 || ids.length >= max}>{kind === 'receipt' ? L('选收据', 'Pilih resit', 'Choose receipt') : video ? L('加照片或视频', 'Tambah gambar / video', 'Add photos or video') : L('拍照或选照片', 'Ambil / pilih gambar', 'Take or choose photos')}<input type="file" multiple disabled={busy > 0 || ids.length >= max} accept={'image/*' + (video ? ',video/*' : '') + (pdf ? ',application/pdf' : '')} onChange={async e => {
       const el = e.target, fs = [...(el.files ?? [])].slice(0, max - ids.length); setErr(''); setBusy(fs.length);
-      for (const f of fs) { try { const r = await (await raw('POST', '/files?kind=' + kind, await shrink(f))).json(); set(x => [...x, r.id]); } catch (x) { setErr(errText(x)); } setBusy(n => n - 1); }
+      for (const f of fs) { try { if (video && f.type.startsWith('video/')) { setPct(0); const v = await sendVideo(f, kind, setPct); setVids(x => [...x, v]); set(x => [...x, v]); setPct(-1); setBusy(n => n - 1); continue; } const r = await (await raw('POST', '/files?kind=' + kind, await shrink(f))).json(); set(x => [...x, r.id]); } catch (x) { setErr(errText(x)); setPct(-1); } setBusy(n => n - 1); }
       el.value = '';
-    }} /></label>{err && <div className="note red" role="alert">{err}</div>}</div>;
+    }} /></label>{video && <p className="mute sm" style={{ margin: '.35rem 0 0' }}>{L('视频每段最多 50 MB，大约 30 秒。', 'Video maksimum 50 MB, kira-kira 30 saat.', 'Videos up to 50 MB each, about 30 seconds.')}</p>}{err && <div className="note red" role="alert">{err}</div>}</div>;
 }
 export const MoneyIn = ({ v, set, ...p }: { v: string; set: (s: string) => void; [k: string]: any }) => <input inputMode="decimal" placeholder="0.00" pattern="\d{1,7}(\.\d{1,2})?" value={v} onChange={e => set(e.target.value)} {...p} />;
 export const sen = (s: string) => { const n = toSen(s); if (n == null) throw new Err('field_invalid'); return n; };

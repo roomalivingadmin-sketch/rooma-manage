@@ -3,7 +3,7 @@ import type { Context } from 'hono';
 import { audit, bad, body, conflict, coord, date, db, forbidden, int, isUuid, me, need, notFound, oneOf, pid, seal, setting, str, today, tx, unseal, uuid, uuids } from './core.ts';
 import type { Body, Sql, User } from './core.ts';
 import { attach } from './files.ts';
-import { myUnit } from './units.ts';
+import { isMember, myUnit } from './units.ts';
 import { planTicket } from './zones.ts';
 import { billNoAccess } from './money.ts';
 
@@ -19,7 +19,7 @@ async function lockTicket(t: Sql, c: Context, id: string) {
 }
 const mustBe = (x: any, ...s: string[]) => { if (!s.includes(x.status)) throw conflict('wrong_status', { status: x.status }); };
 
-async function setStatus(t: Sql, c: Context, x: any, status: string, extra: Record<string, any> = {}, reason = '', action = 'ticket_status_changed') {
+async function setStatus(t: Sql, c: Context | null, x: any, status: string, extra: Record<string, any> = {}, reason = '', action = 'ticket_status_changed') {
   const [n] = await t`update tickets set ${t({ status, returned_to: null, ...extra })} where id = ${x.id} returning *`;
   await audit(t, c, action, 'ticket', x.id, { status: x.status, technician_id: x.technician_id, scheduled_date: x.scheduled_date },
     { no: x.no, status, returned_to: n.returned_to, technician_id: n.technician_id, scheduled_date: n.scheduled_date }, reason);
@@ -91,7 +91,7 @@ tickets.get('/tickets/:id', async c => {
     if (!techCanEnter(x)) { delete o.contact_name; delete o.contact_phone; o.has_access = false; }
   }
   if (u.role === 'owner') { delete o.technician_phone; delete o.prep_note; }
-  o.wait_min = await setting(t, 'no_access_wait_min'); o.no_access_sen = await setting(t, 'no_access_sen');
+  o.wait_min = await setting(t, 'no_access_wait_min'); o.no_access_sen = await setting(t, 'no_access_sen'); o.surcharge_sen = x.member || x.is_warranty ? 0 : await setting(t, 'non_member_sen'); o.warranty_days = await setting(t, 'warranty_days');
   o.can_view_access = o.has_access && (u.role === 'admin' || u.role === 'technician');
   o.items = k.items; o.labor_sen = k.labor; o.material_sen = k.material; o.consent_ok = k.consentOk;
   o.approvals = await t`select a.*, d.name decided_by_name from approvals a left join users d on d.id = a.decided_by where a.ticket_id = ${id} order by a.requested_at desc`;
@@ -122,9 +122,9 @@ tickets.post('/tickets', need('owner', 'admin'), async c => {
     if (!photos.length && u.role === 'owner') throw bad('photo_required');
     const access = str(b, 'access', { opt: true, max: 1000 });
     const [x] = await t`insert into tickets ${t({ unit_id: unit.id, owner_id: unit.owner_id, location: str(b, 'location', { max: 80 }), description: str(b, 'description', { max: 2000 }),
-      contact_name: str(b, 'contact_name', { max: 100 }), contact_phone: str(b, 'contact_phone', { max: 30 }), access_enc: access ? await seal(access) : unit.access_enc, created_by: u.id, service: b.service === 'emergency' ? 'emergency' : 'normal' })} returning *`;
+      contact_name: str(b, 'contact_name', { max: 100 }), contact_phone: str(b, 'contact_phone', { max: 30 }), access_enc: access ? await seal(access) : unit.access_enc, created_by: u.id, service: b.service === 'emergency' ? 'emergency' : 'normal', member: await isMember(t, unit.id) })} returning *`;
     await attach(t, u, photos, 'issue', { ticket_id: x.id });
-    await audit(t, c, 'ticket_created', 'ticket', x.id, null, { no: x.no, unit: unit.name, location: x.location, service: x.service });
+    await audit(t, c, 'ticket_created', 'ticket', x.id, null, { no: x.no, unit: unit.name, location: x.location, service: x.service, member: x.member });
     return { id: x.id, no: x.no, status: x.status };
   }));
 });
@@ -143,7 +143,7 @@ tickets.patch('/tickets/:id', need('owner', 'admin'), async c => {
   return c.json({ ok: true });
 });
 
-/** 保固返修：3 个月内、同一地方最多另外 2 次免费 */
+/** 保固返修：完工后几天内、同一地方可免费再上门几次（设定值，目前 15 天 1 次） */
 tickets.post('/tickets/:id/warranty', need('owner', 'admin'), async c => {
   const b = await body(c), id = pid(c), u = me(c);
   return c.json(await tx(async t => {
@@ -217,7 +217,7 @@ const place = (b: Body) => ({
   start_address: str(b, 'start_address', { opt: true }), start_lat: coord(b, 'start_lat', 90), start_lng: coord(b, 'start_lng', 180),
   end_address: str(b, 'end_address', { opt: true }), end_lat: coord(b, 'end_lat', 90), end_lng: coord(b, 'end_lng', 180),
 });
-async function getItinerary(t: Sql, day: string, tech: string, by: string) {
+async function getItinerary(t: Sql, day: string, tech: string, by: string | null) {
   await t`insert into itineraries(date, technician_id, start_address, start_lat, start_lng, end_address, end_lat, end_lng, updated_by)
     select ${day}, id, start_address, start_lat, start_lng, end_address, end_lat, end_lng, ${by} from users where id = ${tech} on conflict do nothing`;
   return (await t`select * from itineraries where date = ${day} and technician_id = ${tech} for update`)[0];
@@ -236,44 +236,68 @@ tickets.get('/itineraries', need('admin', 'technician'), async c => {
     where i.date = ${day} ${tech ? s`and i.technician_id = ${tech}` : s``} order by h.name`);
 });
 
-/** 保存某天某师傅的整条行程（工单和次序） */
+/** 保存某天某师傅的整条行程（工单和次序）。自动派工时 c 是 null。 */
+async function saveItinerary(t: Sql, c: Context | null, day: string, tech: string, ids: string[], prep: any = {}) {
+  const by = c ? me(c).id : null;
+  if (!(await t`select 1 from users where id = ${tech} and role = 'technician' and status = 'active'`).length) throw bad('field_invalid', { field: 'technician_id' });
+  const it = await getItinerary(t, day, tech, by);
+  const old = await t`select p.ticket_id, t.no from itinerary_stops p join tickets t on t.id = p.ticket_id where p.itinerary_id = ${it.id} order by p.position`;
+  const nos: string[] = [];
+  const history: string[] = [];   // 已取消／空跑后重排的旧站点：保留在当天纪录，不影响新安排
+  // 固定次序加锁，避免两个管理员同时排同一批工单时互相卡住
+  const all = [...new Set([...ids, ...old.map(o => o.ticket_id)])].sort();
+  const byId = new Map((await t`select * from tickets where id = any(${all}::uuid[]) order by id for update`).map(x => [x.id, x]));
+  for (const id of ids) {
+    const x = byId.get(id); if (!x) throw notFound();
+    const here = x.technician_id === tech && x.scheduled_date === day;
+    if (here && ['in_progress', 'pending_review', 'completed', 'awaiting_payment', 'payment_review', 'paid', 'returned'].includes(x.status)) { nos.push(x.no); continue; }
+    if (!(x.status === 'returned' && x.returned_to === 'technician')) mustBe(x, 'new', 'to_schedule', 'scheduled', 'in_progress');
+    if (!here || x.status !== 'scheduled') {
+      if (x.scheduled_date) await t`delete from itinerary_stops p using itineraries i where p.itinerary_id = i.id and p.ticket_id = ${id} and i.date = ${x.scheduled_date} and i.id <> ${it.id}`;
+      await setStatus(t, c, x, 'scheduled', { technician_id: tech, scheduled_date: day, arrived_at: null, ...(x.technician_id === tech ? {} : { claimed_by: null, claimed_at: null }) });
+    }
+    nos.push(x.no);
+  }
+  for (const o of old) if (!ids.includes(o.ticket_id)) {
+    const x = byId.get(o.ticket_id)!;
+    if (x.technician_id === tech && x.scheduled_date === day) {
+      if (x.status !== 'scheduled') throw conflict('stop_started', { no: x.no });
+      await setStatus(t, c, x, 'to_schedule', { technician_id: null, scheduled_date: null, arrived_at: null, claimed_by: null, claimed_at: null });
+    } else history.push(o.ticket_id);
+  }
+  for (const id of ids) if (typeof prep[id] === 'string') await t`update tickets set prep_note = ${str(prep, id, { opt: true, max: 500 })} where id = ${id}`;
+  await t`delete from itinerary_stops where itinerary_id = ${it.id}`;
+  for (const [i, id] of [...ids, ...history].entries()) await t`insert into itinerary_stops values (${it.id}, ${id}, ${i + 1})`;
+  await t`update itineraries set updated_by = ${by}, updated_at = now() where id = ${it.id}`;
+  await audit(t, c, 'itinerary_saved', 'itinerary', it.id, { stops: old.map(o => o.no) }, { date: day, technician_id: tech, stops: nos });
+}
 tickets.put('/itineraries', need('admin'), async c => {
   const b = await body(c), day = date(b, 'date'), tech = uuid(b, 'technician_id'), ids = uuids(b, 'ticket_ids', 30), prep = b.prep && typeof b.prep === 'object' ? b.prep : {};
-  await tx(async t => {
-    if (!(await t`select 1 from users where id = ${tech} and role = 'technician' and status = 'active'`).length) throw bad('field_invalid', { field: 'technician_id' });
-    const it = await getItinerary(t, day, tech, me(c).id);
-    const old = await t`select p.ticket_id, t.no from itinerary_stops p join tickets t on t.id = p.ticket_id where p.itinerary_id = ${it.id} order by p.position`;
-    const nos: string[] = [];
-    const history: string[] = [];   // 已取消／空跑后重排的旧站点：保留在当天纪录，不影响新安排
-    // 固定次序加锁，避免两个管理员同时排同一批工单时互相卡住
-    const all = [...new Set([...ids, ...old.map(o => o.ticket_id)])].sort();
-    const byId = new Map((await t`select * from tickets where id = any(${all}::uuid[]) order by id for update`).map(x => [x.id, x]));
-    for (const id of ids) {
-      const x = byId.get(id); if (!x) throw notFound();
-      const here = x.technician_id === tech && x.scheduled_date === day;
-      if (here && ['in_progress', 'pending_review', 'completed', 'awaiting_payment', 'payment_review', 'paid', 'returned'].includes(x.status)) { nos.push(x.no); continue; }
-      if (!(x.status === 'returned' && x.returned_to === 'technician')) mustBe(x, 'new', 'to_schedule', 'scheduled', 'in_progress');
-      if (!here || x.status !== 'scheduled') {
-        if (x.scheduled_date) await t`delete from itinerary_stops p using itineraries i where p.itinerary_id = i.id and p.ticket_id = ${id} and i.date = ${x.scheduled_date} and i.id <> ${it.id}`;
-        await setStatus(t, c, x, 'scheduled', { technician_id: tech, scheduled_date: day, arrived_at: null, ...(x.technician_id === tech ? {} : { claimed_by: null, claimed_at: null }) });
-      }
-      nos.push(x.no);
-    }
-    for (const o of old) if (!ids.includes(o.ticket_id)) {
-      const x = byId.get(o.ticket_id)!;
-      if (x.technician_id === tech && x.scheduled_date === day) {
-        if (x.status !== 'scheduled') throw conflict('stop_started', { no: x.no });
-        await setStatus(t, c, x, 'to_schedule', { technician_id: null, scheduled_date: null, arrived_at: null, claimed_by: null, claimed_at: null });
-      } else history.push(o.ticket_id);
-    }
-    for (const id of ids) if (typeof prep[id] === 'string') await t`update tickets set prep_note = ${str(prep, id, { opt: true, max: 500 })} where id = ${id}`;
-    await t`delete from itinerary_stops where itinerary_id = ${it.id}`;
-    for (const [i, id] of [...ids, ...history].entries()) await t`insert into itinerary_stops values (${it.id}, ${id}, ${i + 1})`;
-    await t`update itineraries set updated_by = ${me(c).id}, updated_at = now() where id = ${it.id}`;
-    await audit(t, c, 'itinerary_saved', 'itinerary', it.id, { stops: old.map(o => o.no) }, { date: day, technician_id: tech, stops: nos });
-  });
+  await tx(t => saveItinerary(t, c, day, tech, ids, prep));
   return c.json({ ok: true });
 });
+
+/** 自动派工：把某一天该跑的普通单派给该区负责的师傅（没指定而只有一位师傅时就派给他），并排好大概路线。已经排好的次序不动，只接在后面。 */
+export async function autoDispatch(c: Context | null, day: string) {
+  return tx(async t => {
+    await t`select pg_advisory_xact_lock(hashtext('auto_dispatch'))`;
+    const techs = (await t`select id, name from users where role = 'technician' and status = 'active'`), only = techs.length === 1 ? techs[0].id : null;
+    const rows = await t`select k.id, z.technician_id, z.daily_cap, z.id zone_id from tickets k join units x on x.id = k.unit_id join zones z on z.id = x.zone_id
+      where k.status = 'to_schedule' and k.service = 'normal' and k.target_date <= ${day} and z.active and z.weekday = extract(isodow from ${day}::date)
+        and not exists (select 1 from approvals a where a.ticket_id = k.id and a.status = 'pending') order by k.target_date, k.created_at`;
+    const plan = new Map<string, string[]>(); let skipped = 0;
+    for (const r of rows) { const who = techs.some(x => x.id === r.technician_id) ? r.technician_id : only; if (!who) { skipped++; continue; } plan.set(who, [...(plan.get(who) ?? []), r.id]); }
+    let assigned = 0;
+    for (const [who, add] of plan) {
+      const now = (await t`select p.ticket_id id from itinerary_stops p join itineraries i on i.id = p.itinerary_id join tickets k on k.id = p.ticket_id where i.date = ${day} and i.technician_id = ${who} and k.technician_id = ${who} and k.scheduled_date = ${day} order by p.position`).map(x => x.id);
+      const take = add.slice(0, Math.max(0, 30 - now.length)); skipped += add.length - take.length; if (!take.length) continue;
+      const route = (await suggestRoute(t, day, who, take)).ticket_ids;
+      await saveItinerary(t, c, day, who, [...now, ...route]); assigned += route.length;
+    }
+    return { assigned, skipped };
+  });
+}
+tickets.post('/itineraries/auto', need('admin'), async c => c.json(await autoDispatch(c, date(await body(c), 'date'))));
 
 /** 师傅设定当天的出发地和结束地 */
 tickets.put('/itineraries/places', need('technician'), async c => {
@@ -311,8 +335,7 @@ export function orderByDistance<T extends P>(pts: T[], start: P | null, end: P |
   }
   return { order: best ?? [], km: len(best ?? []) };
 }
-tickets.post('/itineraries/suggest', need('admin'), async c => {
-  const b = await body(c), ids = uuids(b, 'ticket_ids', 30), day = date(b, 'date'), tech = uuid(b, 'technician_id'), t = db();
+async function suggestRoute(t: Sql, day: string, tech: string, ids: string[]) {
   const rows = await t`select t.id, t.no, x.area, x.postcode, x.lat, x.lng from tickets t join units x on x.id = t.unit_id where t.id = any(${ids}::uuid[])`;
   const [from] = await t`select coalesce(i.start_lat, u.start_lat) start_lat, coalesce(i.start_lng, u.start_lng) start_lng, coalesce(i.end_lat, u.end_lat) end_lat, coalesce(i.end_lng, u.end_lng) end_lng
     from users u left join itineraries i on i.technician_id = u.id and i.date = ${day} where u.id = ${tech}`;
@@ -325,7 +348,10 @@ tickets.post('/itineraries/suggest', need('admin'), async c => {
     let at = -1; out.forEach((o, i) => { if (o.area === n.area) at = i; });
     at < 0 ? out.push(n) : out.splice(at + 1, 0, n);
   }
-  return c.json({ ticket_ids: out.map(o => o.id), straight_km: none.length || !has.length ? null : Math.round(r.km * 10) / 10, no_coords: none.map(n => n.no), has_start: from?.start_lat != null });
+  return { ticket_ids: out.map(o => o.id) as string[], straight_km: none.length || !has.length ? null : Math.round(r.km * 10) / 10, no_coords: none.map(n => n.no), has_start: from?.start_lat != null };
+}
+tickets.post('/itineraries/suggest', need('admin'), async c => {
+  const b = await body(c); return c.json(await suggestRoute(db(), date(b, 'date'), uuid(b, 'technician_id'), uuids(b, 'ticket_ids', 30)));
 });
 
 // ───────── 师傅 ─────────
@@ -457,6 +483,8 @@ tickets.post('/tickets/:id/submit', need('technician'), async c => {
     const [v] = await t`insert into visits ${t({ ticket_id: id, technician_id: u.id, kind, arrived_at: x.arrived_at, tech_bp: u.share_bp, note: str(b, 'note', { max: 1000 }) })} returning *`;
     await attach(t, u, photos, 'work', { ticket_id: id, visit_id: v.id });
     const advice = str(b, 'replacement_advised', { opt: true, max: 500 });
+    // 报修后才付清会员费的，也算会员价；报修时已是会员的不受影响
+    const member = x.member || await isMember(t, x.unit_id); if (member !== x.member) await t`update tickets set member = ${member} where id = ${id}`;
     await setStatus(t, c, x, 'pending_review', advice ? { replacement_advised: advice, replacement_response: null } : {}, '', kind === 'repair' ? 'work_submitted' : 'no_access_submitted');
   });
   return c.json({ ok: true });
@@ -477,7 +505,7 @@ tickets.post('/tickets/:id/verify', need('admin'), async c => {
     else if (v.kind === 'repair') {
       await checkConsent(t, id);
       await setStatus(t, c, x, 'completed', { completed_at: new Date() }, note, 'work_verified');
-      if (!x.is_warranty) await t`update tickets set warranty_until = (today() + make_interval(months => ${await setting(t, 'warranty_months')}))::date where id = ${id}`;
+      if (!x.is_warranty) await t`update tickets set warranty_until = (today() + make_interval(days => ${await setting(t, 'warranty_days')}))::date where id = ${id}`;
     } else {
       const next = oneOf(b, 'next', ['to_schedule', 'cancelled']);
       // 重新安排：自动排到该区下一次上门的日子

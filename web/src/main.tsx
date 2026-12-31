@@ -11,17 +11,17 @@ import { BillList, BillPage, Report } from './bills.tsx';
 import { Dispatch, MyDay } from './dispatch.tsx';
 import { BillDoc } from './docs.tsx';
 import { Bank, NewsPage, Reminders } from './office.tsx';
-import { Income, Zones, Audit, Backups, Finance, Prices, Users } from './admin.tsx';
+import { Wages, Zones, Audit, Backups, Finance, Prices, Users } from './admin.tsx';
 
 const NAV = (role: string): [string, string][] => role === 'owner' ? [
   ['', L('首页', 'Utama', 'Home')], ['units', L('我的单位', 'Unit saya', 'My units')], ['tickets', L('维修', 'Pembaikan', 'Repairs')], ['bills', L('账单', 'Bil', 'Bills')],
   ['report', L('每月报告', 'Laporan bulanan', 'Monthly report')], ['news', L('公告', 'Notis', 'Notices')], ['rewards', L('介绍奖励', 'Ganjaran rujukan', 'Referral rewards')], ['account', L('我的账户', 'Akaun saya', 'My account')]]
   : role === 'technician' ? [['', L('首页', 'Utama', 'Home')], ['day', L('行程', 'Jadual', 'Route')], ['tickets', L('我的工单', 'Kerja saya', 'My jobs')], ['income', L('我的收入', 'Pendapatan', 'My income')], ['account', L('我的账户', 'Akaun saya', 'My account')]]
   : [['', L('首页', 'Utama', 'Home')], ['tickets', L('工单', 'Kerja', 'Tickets')], ['dispatch', L('派工行程', 'Jadual kerja', 'Dispatch')], ['bills', L('账单', 'Bil', 'Bills')], ['units', L('房屋', 'Unit', 'Units')], ['users', L('账户', 'Akaun', 'Accounts')],
-    ['zones', L('地区路线', 'Laluan zon', 'Zones')], ['reminders', L('到期提醒', 'Peringatan', 'Reminders')], ['news', L('公告', 'Notis', 'Notices')], ['finance', L('收支', 'Kewangan', 'Finance')], ['bank', L('对账', 'Penyata bank', 'Reconcile')], ['report', L('屋主月报', 'Laporan pemilik', 'Owner reports')], ['prices', L('价目和设定', 'Harga & tetapan', 'Prices & settings')], ['rewards', L('介绍奖励', 'Ganjaran', 'Referrals')], ['backups', L('备份还原', 'Sandaran', 'Backups')], ['audit', L('操作纪录', 'Log aktiviti', 'Activity log')], ['account', L('我的账户', 'Akaun saya', 'My account')]];
+    ['zones', L('地区路线', 'Laluan zon', 'Zones')], ['reminders', L('到期提醒', 'Peringatan', 'Reminders')], ['news', L('公告', 'Notis', 'Notices')], ['wages', L('工钱明细', 'Rekod upah', 'Labour records')], ['finance', L('收支', 'Kewangan', 'Finance')], ['bank', L('对账', 'Penyata bank', 'Reconcile')], ['report', L('屋主月报', 'Laporan pemilik', 'Owner reports')], ['prices', L('价目和设定', 'Harga & tetapan', 'Prices & settings')], ['rewards', L('介绍奖励', 'Ganjaran', 'Referrals')], ['backups', L('备份还原', 'Sandaran', 'Backups')], ['audit', L('操作纪录', 'Log aktiviti', 'Activity log')], ['account', L('我的账户', 'Akaun saya', 'My account')]];
 
 // 电脑左边菜单的分组（手机按「更多」从左边滑出同一份）
-const GROUPS = (): [string, string[]][] => [[L('日常', 'Harian', 'Daily'), ['', 'tickets', 'dispatch', 'zones', 'reminders', 'news']], [L('账目', 'Akaun', 'Money'), ['bills', 'finance', 'bank', 'report']], [L('资料', 'Data', 'Records'), ['units', 'users', 'prices', 'rewards']], [L('系统', 'Sistem', 'System'), ['backups', 'audit', 'account']]];
+const GROUPS = (): [string, string[]][] => [[L('日常', 'Harian', 'Daily'), ['', 'tickets', 'dispatch', 'zones', 'reminders', 'news']], [L('账目', 'Akaun', 'Money'), ['bills', 'wages', 'finance', 'bank', 'report']], [L('资料', 'Data', 'Records'), ['units', 'users', 'prices', 'rewards']], [L('系统', 'Sistem', 'System'), ['backups', 'audit', 'account']]];
 
 function App() {
   const [me, setMe] = useState<any>(null), [err, setErr] = useState<any>(null), [hash, setHash] = useState(location.hash), [msg, setMsg] = useState(''), [, tick] = useState(0), [more, setMore] = useState(false);
@@ -47,7 +47,7 @@ function App() {
     : page === 'account' ? <Account refresh={() => tick(n => n + 1)} />
     : page === 'day' && t ? <MyDay /> : page === 'dispatch' && a ? <Dispatch />
     : page === 'units' && !t ? (id === 'new' ? <NewUnit /> : <Units />) : page === 'bills' && !t ? (id ? <BillPage id={id} key={id} /> : <BillList init={q.get('s')} />)
-    : page === 'doc' && !t && id ? <BillDoc id={id} pay={sub || null} key={hash} /> : page === 'news' && !t ? <NewsPage /> : page === 'reminders' && a ? <Reminders /> : page === 'zones' && a ? <Zones /> : page === 'income' && t ? <Income /> : page === 'bank' && a ? <Bank /> : page === 'report' && !t ? <Report /> : page === 'rewards' && !t ? <Rewards /> : page === 'users' && a ? <Users /> : page === 'finance' && a ? <Finance /> : page === 'prices' && a ? <Prices /> : page === 'backups' && a ? <Backups /> : page === 'audit' && a ? <Audit /> : <Home />;
+    : page === 'doc' && !t && id ? <BillDoc id={id} pay={sub || null} key={hash} /> : page === 'news' && !t ? <NewsPage /> : page === 'reminders' && a ? <Reminders /> : page === 'zones' && a ? <Zones /> : (page === 'income' && t) || (page === 'wages' && a) ? <Wages /> : page === 'bank' && a ? <Bank /> : page === 'report' && !t ? <Report /> : page === 'rewards' && !t ? <Rewards /> : page === 'users' && a ? <Users /> : page === 'finance' && a ? <Finance /> : page === 'prices' && a ? <Prices /> : page === 'backups' && a ? <Backups /> : page === 'audit' && a ? <Audit /> : <Home />;
   const tabs = nav.slice(0, nav.length > 5 ? 4 : 3), links = (xs: [string, string][]) => xs.map(([k, n]) => <a key={k} href={'#/' + k} className={(page || '') === k ? 'on' : ''} aria-current={(page || '') === k ? 'page' : undefined}>{n}</a>);
   const out = <button className="btn sm out" onClick={() => logout(reload)}>{L('登出', 'Log keluar', 'Log out')}</button>;
   const side = a ? GROUPS().map(([g, ks]) => <div key={g}><small>{g}</small>{links(ks.map(k => nav.find(x => x[0] === k)!))}</div>) : links(nav);
