@@ -98,7 +98,7 @@ money.post('/bills', need('admin'), async c => {
       if (k.quote) for (const [q, s] of [['special_labor', k.quote.labor_sen], ['special_material', k.quote.material_sen]] as const)
         if (s > 0) lines.push({ kind: q, description: k.quote.description, qty: 1, unit_sen: s, amount_sen: s });
       if (!lines.length) throw conflict('nothing_to_bill');
-      if (!x.member && !x.is_warranty) { const fee: number = await setting(t, 'non_member_sen'); if (fee > 0) lines.push({ kind: 'non_member', description: '非会员附加费', qty: 1, unit_sen: fee, amount_sen: fee, calc: { en: 'Non-member surcharge', ms: 'Caj bukan ahli' } }); }
+      if (!x.member && !x.is_warranty) { const fee: number = await setting(t, 'non_member_sen'); if (fee > 0) lines.push({ kind: 'non_member', description: '上门服务费', qty: 1, unit_sen: fee, amount_sen: fee, calc: { en: 'On-site service fee', ms: 'Caj servis di tempat' } }); }
       ref = x; link = { ticket_id: x.id };
     } else return await billNoAccess(t, c, uuid(b, 'visit_id'));
     const d = await today(t);
