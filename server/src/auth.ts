@@ -1,6 +1,6 @@
 import { Hono } from 'hono';
 import type { Context } from 'hono';
-import { ApiError, appUrl, audit, bad, body, checkPassword, conflict, db, email, forbidden, hashPassword, hit, ip, mark, me, need, notFound, oneOf, password, pid, randomToken, sha256, str, tx, coord } from './core.ts';
+import { ApiError, appUrl, audit, bad, body, checkPassword, conflict, db, email, forbidden, hashPassword, hit, int, ip, mark, me, need, notFound, oneOf, password, pid, randomToken, sha256, str, tx, coord } from './core.ts';
 import type { Role, Sql, User } from './core.ts';
 import { emailReady, mails, send } from './mail.ts';
 
@@ -148,7 +148,7 @@ export const users = new Hono();
 users.use('/users/*', need('admin')); users.use('/users', need('admin'));
 
 users.get('/users', async c => c.json(await db()`
-  select u.id, u.email, u.role, u.status, u.name, u.phone, u.created_at, u.approved_at, u.preferred_plan, u.referral_code, r.name referred_by_name,
+  select u.id, u.email, u.role, u.status, u.name, u.phone, u.created_at, u.approved_at, u.preferred_plan, u.referral_code, u.share_bp, r.name referred_by_name,
     (select count(*)::int from units where owner_id = u.id) unit_count
   from users u left join users r on r.id = u.referred_by order by (u.status = 'pending') desc, u.created_at desc`));
 
@@ -184,6 +184,16 @@ users.post('/users/:id/status', async c => {
   return c.json({ ok: true });
 });
 
+/** 师傅的分账比例。只影响之后提交的工单，已提交的照当时的比例。 */
+users.patch('/users/:id/share', async c => {
+  const b = await body(c), id = pid(c), share_bp = int(b, 'share_bp', 0, 10000), reason = str(b, 'reason');
+  await tx(async t => {
+    const [u] = await t`select * from users where id = ${id} and role = 'technician' for update`; if (!u) throw notFound();
+    await t`update users set share_bp = ${share_bp} where id = ${id}`;
+    await audit(t, c, 'share_changed', 'user', id, { share_bp: u.share_bp }, { name: u.name, share_bp }, reason);
+  });
+  return c.json({ ok: true });
+});
 users.post('/users/:id/reset-link', async c => {
   const id = pid(c);
   return c.json(await tx(async t => {

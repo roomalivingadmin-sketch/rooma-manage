@@ -1,12 +1,14 @@
 import { useState } from 'react';
-import { Act, Empty, Field, Form, L, Load, Pop, Reason, Status, api, dmy, go, parsePlace, planName, rm, statusText, today, useGet, useMe } from './lib.tsx';
+import { Act, Empty, Field, Form, L, Load, Pop, Reason, Status, api, dmy, go, parsePlace, planName, rm, statusText, today, useGet, useMe, WaitRule, weekday, zoneName } from './lib.tsx';
 import { MapIn, PlanPick } from './auth.tsx';
 
-const blank = { name: '', address: '', area: '', postcode: '', notes: '', access: '', contacts: [{ name: '', phone: '', relation: '' }] };
+const blank = { zone_id: '', name: '', address: '', area: '', postcode: '', notes: '', access: '', contacts: [{ name: '', phone: '', relation: '' }] };
 function UnitFields({ f, set, map, setMap, has }: any) {
   const s = (k: string) => (e: any) => set((x: any) => ({ ...x, [k]: e.target.value })), ct = (i: number, k: string, v: string) => set((x: any) => ({ ...x, contacts: x.contacts.map((c: any, j: number) => (j === i ? { ...c, [k]: v } : c)) }));
+  const [info] = useGet('/service-info'), zs = info?.zones.filter((z: any) => z.active || z.id === f.zone_id) ?? [], z = zs.find((x: any) => x.id === f.zone_id);
   return <><Field label={L('单位名称', 'Nama unit', 'Unit name')} hint={L('例如 A-12-03', 'Cth. A-12-03', 'e.g. A-12-03')}><input value={f.name} onChange={s('name')} required /></Field><Field label={L('完整地址', 'Alamat penuh', 'Full address')}><textarea value={f.address} onChange={s('address')} required /></Field>
-    <div className="grid" style={{ gap: '0 .9rem' }}><Field label={L('地区', 'Kawasan', 'Area')} hint={L('例如 Danga Bay', 'Cth. Danga Bay', 'e.g. Danga Bay')}><input value={f.area} onChange={s('area')} required /></Field><Field label={L('邮编', 'Poskod', 'Postcode')}><input value={f.postcode} onChange={s('postcode')} inputMode="numeric" /></Field></div>
+    <Field label={L('所属地区', 'Zon', 'Zone')} hint={z ? L(`师傅每${weekday(z.weekday)}到这一区`, `Juruteknik datang setiap ${weekday(z.weekday)}`, `Technicians visit every ${weekday(z.weekday)}`) : L('不确定的话，选最近的', 'Pilih yang terdekat', 'Not sure? Choose the nearest')}><select required value={f.zone_id ?? ''} onChange={s('zone_id')}><option value="">{L('请选择', 'Sila pilih', 'Choose')}</option>{zs.map((x: any) => <option key={x.id} value={x.id}>{zoneName(x)}：{x.areas}</option>)}</select></Field>
+    <div className="grid" style={{ gap: '0 .9rem' }}><Field label={L('花园或公寓', 'Taman atau kondo', 'Garden or condo')} hint={L('例如 Danga Bay', 'Cth. Danga Bay', 'e.g. Danga Bay')}><input value={f.area} onChange={s('area')} required /></Field><Field label={L('邮编', 'Poskod', 'Postcode')}><input value={f.postcode} onChange={s('postcode')} inputMode="numeric" /></Field></div>
     <MapIn t={map} set={setMap} bad={!!map && !parsePlace(map)} />
     <h2>{L('联络人', 'Orang untuk dihubungi', 'Contacts')}</h2>{f.contacts.map((c: any, i: number) => <div className="row" key={i} style={{ marginBottom: '.5rem' }}><input style={{ flex: '1 1 130px' }} placeholder={L('姓名', 'Nama', 'Name')} aria-label={L('联络人姓名', 'Nama', 'Contact name')} value={c.name} onChange={e => ct(i, 'name', e.target.value)} required /><input style={{ flex: '1 1 130px' }} type="tel" placeholder={L('电话', 'Telefon', 'Phone')} aria-label={L('联络人电话', 'Telefon', 'Contact phone')} value={c.phone} onChange={e => ct(i, 'phone', e.target.value)} required />{f.contacts.length > 1 && <button type="button" className="btn sm" onClick={() => set((x: any) => ({ ...x, contacts: x.contacts.filter((_: any, j: number) => j !== i) }))}>{L('移除', 'Buang', 'Remove')}</button>}</div>)}
     {f.contacts.length < 6 && <button type="button" className="link" onClick={() => set((x: any) => ({ ...x, contacts: [...x.contacts, { name: '', phone: '', relation: '' }] }))}>{L('加联络人', 'Tambah orang', 'Add contact')}</button>}
@@ -14,12 +16,12 @@ function UnitFields({ f, set, map, setMap, has }: any) {
     <Field label={L('备注（可不填）', 'Nota (pilihan)', 'Notes (optional)')}><textarea value={f.notes} onChange={s('notes')} /></Field></>;
 }
 export function NewUnit() {
-  const { me, toast } = useMe(), [plans] = useGet<any[]>('/plans'), [owners] = useGet<any[]>(me.role === 'admin' ? '/users' : null);
+  const { me, toast } = useMe(), [info] = useGet('/service-info'), [plans] = useGet<any[]>('/plans'), [owners] = useGet<any[]>(me.role === 'admin' ? '/users' : null);
   const [f, set] = useState<any>({ ...blank, plan: me.preferred_plan ?? 'M12', start_date: today(), owner_id: '' }), [map, setMap] = useState('');
   return <><div className="head"><h1>{L('新增单位', 'Tambah unit', 'Add unit')}</h1></div><div className="card"><Form submit={L('新增单位并开配套账单', 'Tambah unit dan buat bil', 'Add unit and create plan bill')} onSubmit={async () => { const r = await api('POST', '/units', { ...f, ...(parsePlace(map) ?? {}) }); toast(L(`已新增。账单 ${r.bill_no}`, `Ditambah. Bil ${r.bill_no}`, `Added. Bill ${r.bill_no}`)); go('/units'); }}>
     {owners && <Field label={L('屋主', 'Pemilik', 'Owner')}><select required value={f.owner_id} onChange={e => set({ ...f, owner_id: e.target.value })}><option value="">—</option>{owners.filter(o => o.role === 'owner' && o.status === 'active').map(o => <option key={o.id} value={o.id}>{o.name} · {o.email}</option>)}</select></Field>}
     <UnitFields f={f} set={set} map={map} setMap={setMap} /><h2>{L('配套', 'Pelan', 'Plan')}</h2><PlanPick plans={plans} v={f.plan} set={v => set((x: any) => ({ ...x, plan: v }))} />
-    <Field label={L('服务开始日期', 'Tarikh mula', 'Service start date')}><input type="date" required value={f.start_date} min={me.role === 'owner' ? today() : undefined} onChange={e => set({ ...f, start_date: e.target.value })} /></Field></Form></div></>;
+    <Field label={L('服务开始日期', 'Tarikh mula', 'Service start date')}><input type="date" required value={f.start_date} min={me.role === 'owner' ? today() : undefined} onChange={e => set({ ...f, start_date: e.target.value })} /></Field>{info && <WaitRule s={info} />}</Form></div></>;
 }
 function EditUnit({ u, done }: any) {
   const [f, set] = useState<any>({ ...u, access: '', contacts: u.contacts ?? blank.contacts }), [map, setMap] = useState(u.lat != null ? `${u.lat}, ${u.lng}` : '');

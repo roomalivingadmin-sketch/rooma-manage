@@ -1,9 +1,11 @@
 import { Hono } from 'hono';
 import type { Context } from 'hono';
-import { audit, bad, body, conflict, coord, date, db, forbidden, int, isUuid, me, need, notFound, oneOf, pid, seal, setting, str, tx, unseal, uuid, uuids } from './core.ts';
+import { audit, bad, body, conflict, coord, date, db, forbidden, int, isUuid, me, need, notFound, oneOf, pid, seal, setting, str, today, tx, unseal, uuid, uuids } from './core.ts';
 import type { Body, Sql, User } from './core.ts';
 import { attach } from './files.ts';
 import { myUnit } from './units.ts';
+import { planTicket } from './zones.ts';
+import { billNoAccess } from './money.ts';
 
 export const tickets = new Hono();
 /** 师傅现在是否需要联络人／门锁：只限获派而且还要上门的工单 */
@@ -56,11 +58,11 @@ export async function warranty(t: Sql, x: any) {
 tickets.get('/tickets', async c => {
   const u = me(c), s = db();
   const scope = u.role === 'owner' ? s`t.owner_id = ${u.id}` : u.role === 'technician' ? s`(t.technician_id = ${u.id})` : s`true`;
-  return c.json(await s`select t.id, t.no, t.status, t.returned_to, t.location, t.description, t.scheduled_date, t.created_at, t.completed_at, t.is_warranty,
+  return c.json(await s`select t.id, t.no, t.status, t.returned_to, t.location, t.description, t.scheduled_date, t.created_at, t.completed_at, t.is_warranty, t.service, t.target_date, x.zone_id, z.name_zh zone_zh, z.name_en zone_en,
       t.technician_id, t.claimed_by is not null claimed, ${u.role === 'owner' ? s`` : s`t.prep_note,`} x.name unit_name, x.area, x.address, x.lat, x.lng, h.name technician_name
-      ${u.role === 'admin' ? s`, o.name owner_name` : s``},
+      ${u.role === 'admin' ? s`, o.name owner_name, t.contact_name, t.contact_phone` : s``},
       (select count(*)::int from approvals a where a.ticket_id = t.id and a.status = 'pending') pending_approvals
-    from tickets t join units x on x.id = t.unit_id join users o on o.id = t.owner_id left join users h on h.id = t.technician_id
+    from tickets t join units x on x.id = t.unit_id left join zones z on z.id = x.zone_id join users o on o.id = t.owner_id left join users h on h.id = t.technician_id
     where ${scope} order by t.created_at desc limit 1000`);
 });
 
@@ -77,9 +79,9 @@ tickets.get('/tickets/pool', need('technician'), async c => {
 
 tickets.get('/tickets/:id', async c => {
   const u = me(c), id = pid(c), t = db();
-  const [x] = await t`select t.*, x.name unit_name, x.address, x.area, x.postcode, x.lat, x.lng, o.name owner_name, o.phone owner_phone, o.lang owner_lang, h.name technician_name, h.phone technician_phone, k.name claimed_by_name, r.no root_no,
+  const [x] = await t`select t.*, x.name unit_name, x.address, x.area, x.postcode, x.lat, x.lng, z.name_zh zone_zh, z.name_en zone_en, o.name owner_name, o.phone owner_phone, o.lang owner_lang, h.name technician_name, h.phone technician_phone, k.name claimed_by_name, r.no root_no,
       exists(select 1 from service_periods p where p.unit_id = t.unit_id and p.status = 'active' and today() between p.start_date and p.end_date) in_service
-    from tickets t join units x on x.id = t.unit_id join users o on o.id = t.owner_id left join users h on h.id = t.technician_id left join users k on k.id = t.claimed_by left join tickets r on r.id = t.root_ticket_id where t.id = ${id}`;
+    from tickets t join units x on x.id = t.unit_id left join zones z on z.id = x.zone_id join users o on o.id = t.owner_id left join users h on h.id = t.technician_id left join users k on k.id = t.claimed_by left join tickets r on r.id = t.root_ticket_id where t.id = ${id}`;
   if (!x || (u.role === 'owner' && x.owner_id !== u.id) || (u.role === 'technician' && x.technician_id !== u.id)) throw notFound();
   const k = await costs(t, id);
   const { access_enc, claimed_by, created_by, ...o } = x as any;
@@ -89,10 +91,11 @@ tickets.get('/tickets/:id', async c => {
     if (!techCanEnter(x)) { delete o.contact_name; delete o.contact_phone; o.has_access = false; }
   }
   if (u.role === 'owner') { delete o.technician_phone; delete o.prep_note; }
+  o.wait_min = await setting(t, 'no_access_wait_min'); o.no_access_sen = await setting(t, 'no_access_sen');
   o.can_view_access = o.has_access && (u.role === 'admin' || u.role === 'technician');
   o.items = k.items; o.labor_sen = k.labor; o.material_sen = k.material; o.consent_ok = k.consentOk;
   o.approvals = await t`select a.*, d.name decided_by_name from approvals a left join users d on d.id = a.decided_by where a.ticket_id = ${id} order by a.requested_at desc`;
-  o.visits = await t`select v.*, h.name technician_name, (select b.no from bills b where b.visit_id = v.id and b.status <> 'void') bill_no from visits v join users h on h.id = v.technician_id where v.ticket_id = ${id} order by v.visited_at`;
+  o.visits = await t`select v.id, v.kind, v.visited_at, v.arrived_at, v.note, v.status, v.review_note, h.name technician_name, (select b.no from bills b where b.visit_id = v.id and b.status <> 'void') bill_no from visits v join users h on h.id = v.technician_id where v.ticket_id = ${id} order by v.visited_at`;
   o.files = await t`select id, kind, visit_id, mime, created_at from files where ticket_id = ${id} order by created_at`;
   o.warranty = await warranty(t, x);
   o.returns = await t`select id, no, status, created_at, completed_at from tickets where root_ticket_id = ${x.root_ticket_id ?? id} order by created_at`;
@@ -119,9 +122,9 @@ tickets.post('/tickets', need('owner', 'admin'), async c => {
     if (!photos.length && u.role === 'owner') throw bad('photo_required');
     const access = str(b, 'access', { opt: true, max: 1000 });
     const [x] = await t`insert into tickets ${t({ unit_id: unit.id, owner_id: unit.owner_id, location: str(b, 'location', { max: 80 }), description: str(b, 'description', { max: 2000 }),
-      contact_name: str(b, 'contact_name', { max: 100 }), contact_phone: str(b, 'contact_phone', { max: 30 }), access_enc: access ? await seal(access) : unit.access_enc, created_by: u.id })} returning *`;
+      contact_name: str(b, 'contact_name', { max: 100 }), contact_phone: str(b, 'contact_phone', { max: 30 }), access_enc: access ? await seal(access) : unit.access_enc, created_by: u.id, service: b.service === 'emergency' ? 'emergency' : 'normal' })} returning *`;
     await attach(t, u, photos, 'issue', { ticket_id: x.id });
-    await audit(t, c, 'ticket_created', 'ticket', x.id, null, { no: x.no, unit: unit.name, location: x.location });
+    await audit(t, c, 'ticket_created', 'ticket', x.id, null, { no: x.no, unit: unit.name, location: x.location, service: x.service });
     return { id: x.id, no: x.no, status: x.status };
   }));
 });
@@ -180,8 +183,20 @@ tickets.post('/tickets/:id/review', need('admin'), async c => {
   await tx(async t => {
     const x = await lockTicket(t, c, id);
     mustBe(x, 'new');
-    if (a === 'accept') await setStatus(t, c, x, 'to_schedule');
+    if (a === 'accept') await setStatus(t, c, x, 'to_schedule', { target_date: await planTicket(t, x) });
     else await setStatus(t, c, x, 'returned', { returned_to: 'owner', note: str(b, 'note', { max: 500 }) }, str(b, 'note', { max: 500 }));
+  });
+  return c.json({ ok: true });
+});
+/** 管理员改预计上门日，或改成紧急／普通 */
+tickets.post('/tickets/:id/plan', need('admin'), async c => {
+  const b = await body(c), id = pid(c), service = oneOf(b, 'service', ['normal', 'emergency']);
+  await tx(async t => {
+    const x = await lockTicket(t, c, id);
+    mustBe(x, 'new', 'to_schedule');
+    const target_date = service === 'emergency' || x.status === 'new' ? null : b.target_date ? date(b, 'target_date') : await planTicket(t, { ...x, service });
+    await t`update tickets set ${t({ service, target_date })} where id = ${id}`;
+    await audit(t, c, 'ticket_planned', 'ticket', id, { service: x.service, target_date: x.target_date }, { no: x.no, service, target_date });
   });
   return c.json({ ok: true });
 });
@@ -240,7 +255,7 @@ tickets.put('/itineraries', need('admin'), async c => {
       if (!(x.status === 'returned' && x.returned_to === 'technician')) mustBe(x, 'new', 'to_schedule', 'scheduled', 'in_progress');
       if (!here || x.status !== 'scheduled') {
         if (x.scheduled_date) await t`delete from itinerary_stops p using itineraries i where p.itinerary_id = i.id and p.ticket_id = ${id} and i.date = ${x.scheduled_date} and i.id <> ${it.id}`;
-        await setStatus(t, c, x, 'scheduled', { technician_id: tech, scheduled_date: day, ...(x.technician_id === tech ? {} : { claimed_by: null, claimed_at: null }) });
+        await setStatus(t, c, x, 'scheduled', { technician_id: tech, scheduled_date: day, arrived_at: null, ...(x.technician_id === tech ? {} : { claimed_by: null, claimed_at: null }) });
       }
       nos.push(x.no);
     }
@@ -248,7 +263,7 @@ tickets.put('/itineraries', need('admin'), async c => {
       const x = byId.get(o.ticket_id)!;
       if (x.technician_id === tech && x.scheduled_date === day) {
         if (x.status !== 'scheduled') throw conflict('stop_started', { no: x.no });
-        await setStatus(t, c, x, 'to_schedule', { technician_id: null, scheduled_date: null, claimed_by: null, claimed_at: null });
+        await setStatus(t, c, x, 'to_schedule', { technician_id: null, scheduled_date: null, arrived_at: null, claimed_by: null, claimed_at: null });
       } else history.push(o.ticket_id);
     }
     for (const id of ids) if (typeof prep[id] === 'string') await t`update tickets set prep_note = ${str(prep, id, { opt: true, max: 500 })} where id = ${id}`;
@@ -335,7 +350,21 @@ tickets.post('/tickets/:id/start', need('technician'), async c => {
     const x = await lockTicket(t, c, id);
     if (x.status !== 'scheduled' && !(x.status === 'returned' && x.returned_to === 'technician')) throw conflict('wrong_status', { status: x.status });
     if ((await t`select 1 from approvals where ticket_id = ${id} and kind = 'special_quote' and status = 'pending'`).length) throw conflict('quote_pending');
-    await setStatus(t, c, x, 'in_progress', { started_at: x.started_at ?? new Date() });
+    await setStatus(t, c, x, 'in_progress', { started_at: x.started_at ?? new Date(), arrived_at: x.arrived_at ?? new Date() });
+  });
+  return c.json({ ok: true });
+});
+
+/** 师傅按「到场」：开始计算等候时间。只可在安排的日子（或之后）按，重复按不会重新计时。 */
+tickets.post('/tickets/:id/arrive', need('technician'), async c => {
+  const id = pid(c);
+  await tx(async t => {
+    const x = await lockTicket(t, c, id);
+    if (x.status !== 'scheduled') throw conflict('wrong_status', { status: x.status });
+    if (x.scheduled_date > await today(t)) throw conflict('not_today');
+    if (x.arrived_at) return;
+    await t`update tickets set arrived_at = now() where id = ${id}`;
+    await audit(t, c, 'technician_arrived', 'ticket', id, null, { no: x.no });
   });
   return c.json({ ok: true });
 });
@@ -359,7 +388,7 @@ tickets.put('/tickets/:id/items', need('technician', 'admin'), async c => {
     }
     for (const m of mats) {
       const qty = int(m ?? {}, 'qty', 1, 1000), unit_sen = int(m, 'unit_sen', 1);
-      await t`insert into ticket_items ${t({ ticket_id: id, kind: 'material', name: str(m, 'name', { max: 120 }), qty, unit_sen, amount_sen: unit_sen * qty, added_by: u.id })}`;
+      await t`insert into ticket_items ${t({ ticket_id: id, kind: 'material', name: str(m, 'name', { max: 120 }), qty, unit_sen, amount_sen: unit_sen * qty, added_by: u.id, paid_by: m.paid_by === 'company' ? 'company' : 'technician' })}`;
     }
     let k = await costs(t, id);
     const live = k.pending.find(p => p.kind === 'material');
@@ -419,7 +448,13 @@ tickets.post('/tickets/:id/submit', need('technician'), async c => {
       const k = await checkConsent(t, id);
       if (!x.is_warranty && !k.items.length && !k.quote) throw bad('items_required');
     }
-    const [v] = await t`insert into visits ${t({ ticket_id: id, technician_id: u.id, kind, note: str(b, 'note', { max: 1000 }) })} returning *`;
+    if (kind === 'no_access') {   // 空单：要先到场、等满时间、联络过，才可以离开
+      if (!x.arrived_at) throw conflict('arrive_first');
+      const wait: number = await setting(t, 'no_access_wait_min'), left = Math.ceil(wait - (Date.now() - x.arrived_at.getTime()) / 60000);
+      if (left > 0) throw conflict('wait_not_over', { left });
+      if (b.called !== true) throw bad('call_required');
+    }
+    const [v] = await t`insert into visits ${t({ ticket_id: id, technician_id: u.id, kind, arrived_at: x.arrived_at, tech_bp: u.share_bp, note: str(b, 'note', { max: 1000 }) })} returning *`;
     await attach(t, u, photos, 'work', { ticket_id: id, visit_id: v.id });
     const advice = str(b, 'replacement_advised', { opt: true, max: 500 });
     await setStatus(t, c, x, 'pending_review', advice ? { replacement_advised: advice, replacement_response: null } : {}, '', kind === 'repair' ? 'work_submitted' : 'no_access_submitted');
@@ -445,8 +480,11 @@ tickets.post('/tickets/:id/verify', need('admin'), async c => {
       if (!x.is_warranty) await t`update tickets set warranty_until = (today() + make_interval(months => ${await setting(t, 'warranty_months')}))::date where id = ${id}`;
     } else {
       const next = oneOf(b, 'next', ['to_schedule', 'cancelled']);
-      await setStatus(t, c, x, next, { technician_id: null, scheduled_date: null, claimed_by: null, claimed_at: null, ...(next === 'cancelled' ? { note: note || '无法进入' } : {}) }, note, 'no_access_verified');
+      // 重新安排：自动排到该区下一次上门的日子
+      const target_date = next === 'to_schedule' ? await planTicket(t, x) : null;
+      await setStatus(t, c, x, next, { technician_id: null, scheduled_date: null, arrived_at: null, target_date, claimed_by: null, claimed_at: null, ...(next === 'cancelled' ? { note: note || '无法进入' } : {}) }, note, 'no_access_verified');
     }
-    return { visit_id: v.id, kind: v.kind };
+    const bill = v.kind === 'no_access' && b.approve && b.charge === true ? await billNoAccess(t, c, v.id) : null;
+    return { visit_id: v.id, kind: v.kind, bill_no: bill?.no ?? null };
   }));
 });

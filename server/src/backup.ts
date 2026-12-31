@@ -4,10 +4,10 @@ import { backupStore, mainStore, secondStore } from './storage.ts';
 import type { Context } from 'hono';
 
 /** 依外键次序。登入凭证、Email 链接不备份；操作纪录会放进备份档作存档，但还原时不会覆盖现有纪录。 */
-export const TABLES = ['users', 'settings', 'plans', 'price_items', 'price_history', 'units', 'unit_contacts', 'service_periods', 'referral_rewards', 'tickets', 'visits', 'ticket_items', 'approvals',
+export const TABLES = ['users', 'settings', 'plans', 'price_items', 'price_history', 'zones', 'units', 'unit_contacts', 'service_periods', 'referral_rewards', 'tickets', 'visits', 'ticket_items', 'approvals',
   'itineraries', 'itinerary_stops', 'bills', 'bill_items', 'payments', 'staff', 'payouts', 'ledger_entries', 'announcements', 'announcement_reads', 'bank_checks', 'bank_matches', 'reminders', 'files'];
 /** 后来版本才有的表：旧备份没有也可以还原 */
-const LATER = new Set(['announcements', 'announcement_reads', 'bank_checks', 'bank_matches', 'reminders']);
+const LATER = new Set(['zones', 'announcements', 'announcement_reads', 'bank_checks', 'bank_matches', 'reminders']);
 const FORMAT = 'rooma-manage-backup/1';
 const pipe = async (d: Uint8Array, s: any) => new Uint8Array(await new Response(new Blob([d as BlobPart]).stream().pipeThrough(s)).arrayBuffer());
 const gzip = (s: string) => pipe(new TextEncoder().encode(s), new CompressionStream('gzip'));
@@ -85,7 +85,8 @@ export async function restore(c: Context, id: string, reason: string) {
     await t`select set_config('rooma.restoring', 'on', true)`;
     await t`truncate ${t(TABLES)}, sessions, email_tokens`;
     for (const n of TABLES) {
-      const rows = j.tables[n]; if (!rows.length) continue;
+      // 设定里的空值（还没设定）跳过，由 ensure_settings 补回；直接写入会变成 SQL null 而失败
+      const rows = n === 'settings' ? j.tables[n].filter((x: any) => x.value !== null) : j.tables[n]; if (!rows.length) continue;
       // 只写备份内有的栏位；备份之后才新增的栏位用预设值
       const have = new Set((await t`select column_name c from information_schema.columns where table_schema = 'rooma' and table_name = ${n}`).map(x => x.c)), cols = Object.keys(rows[0]).filter(k => have.has(k));
       await t`insert into ${t(n)} (${t(cols)}) overriding system value select ${t(cols)} from json_populate_recordset(null::${t(n)}, ${JSON.stringify(rows)}::text::json)`;

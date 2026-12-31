@@ -25,13 +25,6 @@ export async function applyLateFees(t: Sql) {
   }
   return due.length;
 }
-export async function makeAllowances(t: Sql) {
-  const r = await t`insert into payouts(kind, staff_id, month, amount_sen, calc)
-    select 'allowance', s.id, m::date, s.allowance_sen, jsonb_build_object('monthly_sen', s.allowance_sen) from staff s,
-      generate_series(greatest(s.start_month, (date_trunc('month', today()) - interval '12 months')::date), date_trunc('month', today()), interval '1 month') m
-    where s.active and s.allowance_sen > 0 on conflict do nothing`;
-  return r.count;
-}
 /** 每日工作：第一个请求或排程触发，当天只跑一次 */
 let lastDay = '';
 export const resetDaily = () => { lastDay = ''; };
@@ -41,10 +34,10 @@ export async function daily() {
   await tx(async t => {
     const r = await t`insert into job_runs(job, day) values ('daily', today()) on conflict do nothing`;
     if (!r.count) return;
-    const late = await applyLateFees(t), allow = await makeAllowances(t), members = await monthlyBills(t);
+    const late = await applyLateFees(t), members = await monthlyBills(t);
     await t`delete from rate_limits where at < now() - interval '1 day'`;
     await t`delete from sessions where expires_at < now()`;
-    await t`update job_runs set result = ${t.json({ late, allow, members })} where job = 'daily' and day = today()`;
+    await t`update job_runs set result = ${t.json({ late, members })} where job = 'daily' and day = today()`;
   });
   lastDay = d;
 }
@@ -76,6 +69,19 @@ money.get('/bills/:id', async c => {
     bank_details: await setting(t, 'bank_details'), company: await company(t) });
 });
 
+/** 空单费账单：核对过的空单才可开，每次到场只收一次 */
+export async function billNoAccess(t: Sql, c: Context, visitId: string) {
+  const [v] = await t`select * from visits where id = ${visitId} for update`;
+  if (!v) throw notFound();
+  if (v.kind !== 'no_access' || v.status !== 'approved') throw conflict('not_verified');
+  if ((await t`select 1 from bills where visit_id = ${v.id} and status <> 'void'`).length) throw conflict('already_billed');
+  const [x] = await t`select * from tickets where id = ${v.ticket_id}`, fee: number = await setting(t, 'no_access_sen');
+  const [bill] = await t`insert into bills(owner_id, unit_id, kind, visit_id, due_date, total_sen, created_by) values (${x.owner_id}, ${x.unit_id}, 'no_access', ${v.id}, today() + ${await setting(t, 'bill_due_days')}::int, ${fee}, ${me(c).id}) returning *`;
+  await t`insert into bill_items ${t({ bill_id: bill.id, kind: 'no_access', description: `空单费 ${x.no}（${new Date(v.visited_at.getTime() + 8 * 3600e3).toISOString().slice(0, 10)}）`, qty: 1, unit_sen: fee, amount_sen: fee })}`;
+  await audit(t, c, 'bill_created', 'bill', bill.id, null, { no: bill.no, ticket: x.no, total_sen: fee, due_date: bill.due_date, kind: 'no_access' });
+  return { id: bill.id, no: bill.no, total_sen: fee };
+}
+
 money.post('/bills', need('admin'), async c => {
   const b = await body(c), u = me(c);
   return c.json(await tx(async t => {
@@ -93,16 +99,7 @@ money.post('/bills', need('admin'), async c => {
         if (s > 0) lines.push({ kind: q, description: k.quote.description, qty: 1, unit_sen: s, amount_sen: s });
       if (!lines.length) throw conflict('nothing_to_bill');
       ref = x; link = { ticket_id: x.id };
-    } else {
-      const [v] = await t`select * from visits where id = ${uuid(b, 'visit_id')} for update`;
-      if (!v) throw notFound();
-      if (v.kind !== 'no_access' || v.status !== 'approved') throw conflict('not_verified');
-      if ((await t`select 1 from bills where visit_id = ${v.id} and status <> 'void'`).length) throw conflict('already_billed');
-      [ref] = await t`select * from tickets where id = ${v.ticket_id}`;
-      const fee: number = await setting(t, 'no_access_sen');
-      lines.push({ kind: 'no_access', description: `空跑费 ${ref.no}（${new Date(v.visited_at.getTime() + 8 * 3600e3).toISOString().slice(0, 10)}）`, qty: 1, unit_sen: fee, amount_sen: fee });
-      link = { visit_id: v.id };
-    }
+    } else return await billNoAccess(t, c, uuid(b, 'visit_id'));
     const d = await today(t);
     const due = b.due_date ? date(b, 'due_date') : (await t`select today() + ${await setting(t, 'bill_due_days')}::int d`)[0].d;
     if (due < d) throw bad('field_invalid', { field: 'due_date' });
@@ -161,19 +158,16 @@ money.post('/bills/:id/payments', need('owner'), async c => {
 
 const CAT: Record<string, string> = { labor: 'repair_labor', special_labor: 'repair_labor', material: 'repair_material', special_material: 'repair_material', no_access: 'no_access', membership: 'membership', late_fee: 'late_fee' };
 
-async function splitLabor(t: Sql, bill: any) {
-  if (bill.kind !== 'repair') return;
-  const rule = await setting(t, 'labor_split');
-  if (!rule) return;     // 未确认规则前不计算
-  const [{ n }] = await t`select coalesce(sum(amount_sen), 0)::int n from bill_items where bill_id = ${bill.id} and kind in ('labor','special_labor')`;
-  if (!n) return;
-  let left = n;
-  for (const [i, s] of rule.shares.entries()) {
-    const amt = i === rule.shares.length - 1 ? left : Math.ceil(n * s.bp / 10000);   // 除不尽的 1 仙归第一位，总数必定相等
-    left -= amt;
-    await t`insert into payouts(kind, staff_id, month, bill_id, amount_sen, calc) values ('labor', ${s.staff_id}, date_trunc('month', ${bill.paid_on}::date)::date, ${bill.id}, ${amt},
-      ${t.json({ bill: bill.no, labor_sen: n, share_bp: s.bp, rule_confirmed_at: rule.confirmed_at })}) on conflict do nothing`;
-  }
+/** 到款后算出师傅应得：工钱和空单费按那次上门时的比例；师傅先付的材料全数归还。逾期费不分。 */
+async function techPayouts(t: Sql, bill: any) {
+  if (bill.kind === 'membership') return;
+  const [v] = bill.kind === 'repair' ? await t`select * from visits where ticket_id = ${bill.ticket_id} and kind = 'repair' and status = 'approved' order by visited_at desc limit 1` : await t`select * from visits where id = ${bill.visit_id}`;
+  if (!v) return;
+  const bp: number = v.tech_bp ?? (await t`select share_bp from users where id = ${v.technician_id}`)[0].share_bp;
+  const [{ n }] = await t`select coalesce(sum(amount_sen), 0)::int n from bill_items where bill_id = ${bill.id} and kind in ('labor','special_labor','no_access')`;
+  const add = async (kind: string, amount: number, calc: any) => { if (amount > 0) await t`insert into payouts(kind, technician_id, month, bill_id, amount_sen, calc) values (${kind}, ${v.technician_id}, date_trunc('month', ${bill.paid_on}::date)::date, ${bill.id}, ${amount}, ${t.json({ bill: bill.no, ...calc })}) on conflict do nothing`; };
+  await add(bill.kind === 'repair' ? 'tech_labor' : 'tech_no_access', Math.round(n * bp / 10000), { base_sen: n, share_bp: bp, company_sen: n - Math.round(n * bp / 10000) });
+  if (bill.kind === 'repair') { const [{ m }] = await t`select coalesce(sum(amount_sen), 0)::int m from ticket_items where ticket_id = ${bill.ticket_id} and kind = 'material' and paid_by = 'technician'`; await add('tech_material', m, { base_sen: m, share_bp: 10000 }); }
 }
 
 async function qualifyReferral(t: Sql, c: Context, bill: any) {
@@ -215,7 +209,7 @@ money.post('/payments/:id/review', need('admin'), async c => {
     for (const [category, amount_sen] of Object.entries(by)) await t`insert into ledger_entries ${t({ entry_date: on, direction: 'in', category, amount_sen, description: x.no, bill_id: x.id, payment_id: id, created_by: u.id })}`;
     if (x.kind === 'repair') await t`update tickets set status = 'paid' where id = ${x.ticket_id}`;
     if (x.kind === 'membership' && x.installment === 1) { await t`update service_periods set status = 'active' where id = ${x.period_id} and status = 'pending_payment'`; await qualifyReferral(t, c, bill); await monthlyBills(t, x.period_id); }
-    await splitLabor(t, bill);
+    await techPayouts(t, bill);
     await audit(t, c, 'payment_verified', 'bill', x.id, { status: x.status }, { no: x.no, status: 'paid', received_sen: got, received_on: on }, note);
   });
   return c.json({ ok: true });
@@ -293,54 +287,29 @@ money.post('/ledger/:id/reverse', async c => {
   return c.json({ ok: true });
 });
 
-// ───────── 员工补贴和工钱分配 ─────────
-money.get('/finance/staff', async c => {
-  const t = db();
-  return c.json({ staff: await t`select * from staff order by active desc, name`, split: await setting(t, 'labor_split'),
-    payouts: await t`select p.*, s.name staff_name, b.no bill_no from payouts p join staff s on s.id = p.staff_id left join bills b on b.id = p.bill_id where p.status <> 'void' order by p.status = 'paid', p.month desc, s.name limit 300` });
-});
-money.post('/finance/staff', async c => {
-  const b = await body(c);
-  await tx(async t => {
-    const [s] = await t`insert into staff ${t({ name: str(b, 'name', { max: 100 }), allowance_sen: int(b, 'allowance_sen'), start_month: month(b.start_month) })} returning *`;
-    await makeAllowances(t); await audit(t, c, 'staff_added', 'staff', s.id, null, s);
-  });
-  return c.json({ ok: true });
-});
-money.patch('/finance/staff/:id', async c => {
-  const b = await body(c), id = pid(c);
-  await tx(async t => {
-    const [o] = await t`select * from staff where id = ${id} for update`; if (!o) throw notFound();
-    const n = { name: str(b, 'name', { max: 100 }), allowance_sen: int(b, 'allowance_sen'), active: b.active !== false };
-    const rule = await setting(t, 'labor_split');
-    if (!n.active && rule?.shares.some((s: any) => s.staff_id === id)) throw conflict('staff_in_split');
-    await t`update staff set ${t(n)} where id = ${id}`; await audit(t, c, 'staff_updated', 'staff', id, o, { ...o, ...n }, str(b, 'reason'));
-  });
-  return c.json({ ok: true });
-});
-money.put('/finance/split', async c => {
-  const b = await body(c), sh = Array.isArray(b.shares) ? b.shares : [];
-  await tx(async t => {
-    const shares = sh.map((s: any) => ({ staff_id: uuid(s ?? {}, 'staff_id'), bp: int(s, 'bp', 1, 10000) }));
-    if (!shares.length || shares.reduce((a: number, s: any) => a + s.bp, 0) !== 10000 || new Set(shares.map((s: any) => s.staff_id)).size !== shares.length) throw bad('split_total');
-    if ((await t`select 1 from staff where id = any(${shares.map((s: any) => s.staff_id)}::uuid[]) and active`).length !== shares.length) throw bad('field_invalid', { field: 'staff_id' });
-    const old = await setting(t, 'labor_split'), rule = { shares, confirmed_at: new Date().toISOString(), confirmed_by: me(c).name };
-    await t`update settings set value = ${t.json(rule)}, updated_at = now(), updated_by = ${me(c).id} where key = 'labor_split'`;
-    await audit(t, c, 'labor_split_confirmed', 'setting', 'labor_split', old, rule, str(b, 'reason'));
-  });
-  return c.json({ ok: true });
-});
-money.post('/finance/payouts/:id/pay', async c => {
-  const b = await body(c), id = pid(c);
-  await tx(async t => {
-    const [p] = await t`select p.*, s.name staff_name from payouts p join staff s on s.id = p.staff_id where p.id = ${id} for update of p`;
-    if (!p) throw notFound(); if (p.status !== 'pending') throw conflict('wrong_status', { status: p.status });
+// ───────── 师傅分账 ─────────
+const payoutList = (t: Sql, tech: string | null) => t`select p.id, p.kind, p.technician_id, p.month, p.amount_sen, p.calc, p.status, p.created_at, u.name technician_name, b.no bill_no, k.no ticket_no, x.name unit_name, k.location,
+    (select e.entry_date from ledger_entries e where e.payout_id = p.id and e.reverses_id is null and not exists (select 1 from ledger_entries z where z.reverses_id = e.id) limit 1) paid_on
+  from payouts p join users u on u.id = p.technician_id join bills b on b.id = p.bill_id left join visits v on v.id = b.visit_id join tickets k on k.id = coalesce(b.ticket_id, v.ticket_id) join units x on x.id = k.unit_id
+  where p.status <> 'void' ${tech ? t`and p.technician_id = ${tech}` : t``} order by p.status = 'paid', p.created_at desc limit 500`;
+money.get('/finance/payouts', async c => c.json(await payoutList(db(), null)));
+/** 师傅看自己的收入 */
+money.get('/my/payouts', need('technician'), async c => c.json({ share_bp: me(c).share_bp, payouts: await payoutList(db(), me(c).id) }));
+/** 一次付给同一位师傅多笔 */
+money.post('/finance/payouts/pay', async c => {
+  const b = await body(c), ids = uuids(b, 'ids', 300); if (!ids.length) throw bad('field_required', { field: 'ids' });
+  return c.json(await tx(async t => {
+    const ps = await t`select p.*, u.name who, b.no bill_no from payouts p join users u on u.id = p.technician_id join bills b on b.id = p.bill_id where p.id = any(${ids}::uuid[]) order by p.id for update of p`;
+    if (ps.length !== new Set(ids).size) throw notFound();
+    if (new Set(ps.map(p => p.technician_id)).size !== 1) throw bad('field_invalid', { field: 'ids' });
+    if (ps.some(p => p.status !== 'pending')) throw conflict('wrong_status');
     const on = date(b, 'paid_on'); if (on > await today(t)) throw bad('field_invalid', { field: 'paid_on' });
-    if (p.amount_sen > 0) await t`insert into ledger_entries ${t({ entry_date: on, direction: 'out', category: p.kind === 'allowance' ? 'staff_allowance' : 'staff_labor', amount_sen: p.amount_sen, description: `${p.staff_name} ${p.month.slice(0, 7)}`, payout_id: id, created_by: me(c).id })}`;
-    await t`update payouts set status = 'paid' where id = ${id}`;
-    await audit(t, c, 'payout_paid', 'payout', id, { status: 'pending' }, { status: 'paid', staff: p.staff_name, amount_sen: p.amount_sen, paid_on: on });
-  });
-  return c.json({ ok: true });
+    for (const p of ps) await t`insert into ledger_entries ${t({ entry_date: on, direction: 'out', category: p.kind === 'tech_material' ? 'tech_material' : 'tech_share', amount_sen: p.amount_sen, description: `${p.who} ${p.bill_no}`, payout_id: p.id, created_by: me(c).id })}`;
+    await t`update payouts set status = 'paid' where id = any(${ids}::uuid[])`;
+    const total = ps.reduce((a, p) => a + p.amount_sen, 0);
+    await audit(t, c, 'payout_paid', 'payout', null, null, { technician: ps[0].who, count: ps.length, total_sen: total, paid_on: on, bills: ps.map(p => p.bill_no) });
+    return { total_sen: total };
+  }));
 });
 
 // ───────── 屋主月报 ─────────

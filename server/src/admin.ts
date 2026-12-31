@@ -17,14 +17,14 @@ admin.get('/dashboard', async c => {
       (select count(*)::int from bills where owner_id = ${u.id} and status = 'awaiting_payment') unpaid,
       (select coalesce(sum(total_sen), 0)::int from bills where owner_id = ${u.id} and status = 'awaiting_payment') unpaid_sen,
       (select count(*)::int from referral_rewards where referrer_id = ${u.id} and status = 'available') rewards`;
-    const open = await t`select t.id, t.no, t.status, t.returned_to, t.location, t.scheduled_date, x.name unit_name from tickets t join units x on x.id = t.unit_id where t.owner_id = ${u.id} and t.status not in ('paid','cancelled') and not (t.status = 'completed' and t.is_warranty) order by t.created_at desc limit 20`;
+    const open = await t`select t.id, t.no, t.status, t.returned_to, t.location, t.scheduled_date, t.target_date, t.service, x.name unit_name from tickets t join units x on x.id = t.unit_id where t.owner_id = ${u.id} and t.status not in ('paid','cancelled') and not (t.status = 'completed' and t.is_warranty) order by t.created_at desc limit 20`;
     const expiring = await t`select x.id, x.name, max(p.end_date) end_date from units x join service_periods p on p.unit_id = x.id and p.status = 'active' where x.owner_id = ${u.id} group by x.id having max(p.end_date) <= today() + 30`;
     const news = await t`select a.id, a.title, a.body, a.title_en, a.body_en, a.created_at, (select coalesce(json_agg(f.id), '[]') from files f where f.announcement_id = a.id) photos from announcements a
       where a.active and (a.expires_on is null or a.expires_on >= today()) and not exists (select 1 from announcement_reads r where r.announcement_id = a.id and r.user_id = ${u.id}) order by a.created_at desc limit 5`;
     return c.json({ ...n, open, expiring, news, company_phone: await setting(t, 'company_phone') });
   }
   if (u.role === 'technician') {
-    const jobs = await t`select t.id, t.no, t.status, t.returned_to, t.location, t.description, t.prep_note, t.is_warranty, t.scheduled_date, x.name unit_name, x.area, x.address, t.scheduled_date - today() days,
+    const jobs = await t`select t.id, t.no, t.status, t.returned_to, t.service, t.location, t.description, t.prep_note, t.is_warranty, t.scheduled_date, x.name unit_name, x.area, x.address, t.scheduled_date - today() days,
         (select coalesce(json_agg(f.id order by f.created_at), '[]') from files f where f.ticket_id = t.id and f.kind = 'issue') photos,
         coalesce((select p.position from itinerary_stops p join itineraries i on i.id = p.itinerary_id where p.ticket_id = t.id and i.date = t.scheduled_date and i.technician_id = t.technician_id), 99) position from tickets t join units x on x.id = t.unit_id
       where t.technician_id = ${u.id} and (t.status in ('scheduled','in_progress') or (t.status = 'returned' and t.returned_to = 'technician')) order by t.scheduled_date, position, t.no limit 50`;
@@ -38,7 +38,9 @@ admin.get('/dashboard', async c => {
     (select coalesce(sum(total_sen), 0)::int from bills where status in ('awaiting_payment','payment_review')) unpaid_sen,
     (select count(*)::int from users where status = 'pending') pending_users,
     (select count(*)::int from tickets where status = 'new') new_tickets,
-    (select count(*)::int from tickets where status = 'to_schedule') to_schedule,
+    (select count(*)::int from tickets where status = 'to_schedule' and service = 'normal') to_schedule,
+    (select count(*)::int from tickets where status in ('new','to_schedule') and service = 'emergency') emergency,
+    (select count(*)::int from units where active and zone_id is null) no_zone,
     (select count(*)::int from tickets where status = 'pending_review') to_verify,
     (select count(*)::int from tickets t where t.status = 'completed' and (not t.is_warranty or exists (select 1 from approvals a where a.ticket_id = t.id and a.kind = 'special_quote' and a.status = 'approved'))) to_bill,
     (select count(*)::int from visits v where v.kind = 'no_access' and v.status = 'approved' and not exists (select 1 from bills b where b.visit_id = v.id)) no_access_to_bill,
@@ -50,11 +52,11 @@ admin.get('/dashboard', async c => {
     (select max(created_at) from backups where kind <> 'import') last_backup,
     (select count(*)::int from price_items where active) price_items`;
   return c.json({ ...n, backup_stale: !n.last_backup || Date.now() - n.last_backup.getTime() > 26 * 3600e3,
-    email_ready: emailReady(), second_location: !!secondStore(), split_set: !!(await setting(t, 'labor_split')), bank_set: !!(await setting(t, 'bank_details')) });
+    email_ready: emailReady(), second_location: !!secondStore(), bank_set: !!(await setting(t, 'bank_details')) });
 });
 
 // ───────── 设定 ─────────
-const NUM = ['material_threshold_sen', 'no_access_sen', 'late_fee_sen', 'warranty_months', 'warranty_free_visits', 'bill_due_days'], TXT = ['bank_details', 'company_name', 'company_reg_no', 'company_address', 'company_email', 'company_phone'];
+const NUM = ['material_threshold_sen', 'no_access_sen', 'no_access_wait_min', 'late_fee_sen', 'warranty_months', 'warranty_free_visits', 'bill_due_days'], TXT = ['bank_details', 'company_name', 'company_reg_no', 'company_address', 'company_email', 'company_phone'];
 admin.get('/settings', need('admin'), async c => c.json(Object.fromEntries((await db()`select key, value from settings where key not in ('labor_split','bank_opening','technician_claim')`).map(r => [r.key, r.value]))));
 admin.patch('/settings', need('admin'), async c => {
   const b = await body(c), reason = str(b, 'reason');

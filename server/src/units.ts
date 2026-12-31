@@ -43,6 +43,7 @@ export async function createPeriod(t: Sql, unit: any, planCode: string, start: s
 
 const readUnit = (b: Body) => ({
   name: str(b, 'name', { max: 80 }), address: str(b, 'address', { max: 400 }), area: str(b, 'area', { max: 80 }), postcode: str(b, 'postcode', { opt: true, max: 10 }),
+  zone_id: b.zone_id ? uuid(b, 'zone_id') : null,
   lat: coord(b, 'lat', 90), lng: coord(b, 'lng', 180), notes: str(b, 'notes', { opt: true, max: 1000 }),
 });
 const readContacts = (b: Body) => {
@@ -65,7 +66,7 @@ units.use('/units/*', need('admin', 'owner')); units.use('/units', need('admin',
 units.get('/units', async c => {
   const u = me(c);
   return c.json(await db()`
-    select x.id, x.name, x.address, x.area, x.postcode, x.lat, x.lng, x.notes, x.active, x.owner_id, o.name owner_name, x.access_enc is not null has_access,
+    select x.id, x.zone_id, x.name, x.address, x.area, x.postcode, x.lat, x.lng, x.notes, x.active, x.owner_id, o.name owner_name, x.access_enc is not null has_access,
       (select json_agg(json_build_object('id', k.id, 'name', k.name, 'phone', k.phone, 'relation', k.relation) order by k.name) from unit_contacts k where k.unit_id = x.id) contacts,
       (select json_agg(json_build_object('id', p.id, 'kind', p.kind, 'plan_code', p.plan_code, 'months', p.months, 'amount_sen', p.amount_sen, 'start_date', p.start_date, 'end_date', p.end_date,
           'status', p.status, 'terminated_on', p.terminated_on, 'note', p.note,
@@ -98,6 +99,7 @@ units.patch('/units/:id', async c => {
   await tx(async t => {
     const x = await myUnit(t, c, id, true);
     const n: any = readUnit(b);
+    if (!('zone_id' in b)) delete n.zone_id;
     if (typeof b.access === 'string' && b.access) n.access_enc = await seal(str(b, 'access', { max: 1000 }));
     if (b.clear_access === true) n.access_enc = null;
     await t`update units set ${t(n)} where id = ${id}`;

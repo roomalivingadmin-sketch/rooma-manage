@@ -7,6 +7,7 @@ import { tickets } from './tickets.ts';
 import { daily, money } from './money.ts';
 import { admin } from './admin.ts';
 import { office } from './office.ts';
+import { zones } from './zones.ts';
 import { copyFiles, createBackup, prune } from './backup.ts';
 
 export function makeApp(base = '') {
@@ -54,7 +55,7 @@ export function makeApp(base = '') {
   const priv = new Hono();
   priv.use('*', authenticate as any);
   priv.use('*', async (_c, next) => { try { await daily(); } catch (e) { console.error('daily job failed', (e as Error).message); } await next(); });
-  for (const r of [account, users, files, units, tickets, money, admin, office]) priv.route('/', r);
+  for (const r of [account, users, files, units, tickets, money, admin, office, zones]) priv.route('/', r);
   app.route('/', priv);
   return app;
 }
