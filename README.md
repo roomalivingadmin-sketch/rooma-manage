@@ -16,7 +16,6 @@
 | 资料库 | PostgreSQL，schema `rooma`（不公开） | `supabase/migrations/` |
 | 照片、收据 | Supabase Storage 私有空间 `rooma-files` | `server/src/storage.ts` |
 | 备份 | 私有空间 `rooma-backup`；可加第二位置（S3 相容） | `server/src/backup.ts` |
-| Email | Resend | `server/src/mail.ts` |
 | 排程 | pg_cron 每小时呼叫 `/cron` | `supabase/cron.sql` |
 
 ## 资料表

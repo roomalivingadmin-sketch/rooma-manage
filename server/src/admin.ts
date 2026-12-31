@@ -2,7 +2,6 @@ import { Hono } from 'hono';
 import { audit, bad, body, conflict, db, env, hit, int, mark, me, need, notFound, pid, setting, sha256, str, tx, checkPassword, ApiError, isUuid } from './core.ts';
 import { TABLES, copyFiles, createBackup, parseBackup, readBackup, restore, verifyFiles } from './backup.ts';
 import { backupStore, secondStore } from './storage.ts';
-import { emailReady } from './mail.ts';
 
 export const admin = new Hono();
 
@@ -52,7 +51,7 @@ admin.get('/dashboard', async c => {
     (select max(created_at) from backups where kind <> 'import') last_backup,
     (select count(*)::int from price_items where active) price_items`;
   return c.json({ ...n, backup_stale: !n.last_backup || Date.now() - n.last_backup.getTime() > 26 * 3600e3,
-    email_ready: emailReady(), second_location: !!secondStore(), bank_set: !!(await setting(t, 'bank_details')) });
+    second_location: !!secondStore(), bank_set: !!(await setting(t, 'bank_details')) });
 });
 
 // ───────── 设定 ─────────

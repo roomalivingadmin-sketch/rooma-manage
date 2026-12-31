@@ -29,37 +29,45 @@ test('首位管理员：一次性链接；已有管理员后不能再用', async
   await assert.rejects(db()`select bootstrap_admin('x@test.my', 'https://a')`);
 });
 
-test('验收 1：管理员建立一次性链接 → 屋主填 Email、密码、配套 → 直接可用', async () => {
+test('验收 1：管理员建立一次性链接 → 屋主填电话、密码、配套 → 直接可用', async () => {
   await h.call(null, 'POST', '/auth/register', { email: 'x@test.my' }, 401);   // 不开放自行注册
   await h.call(null, 'POST', '/users/invite', { role: 'owner' }, 401);
   const { link } = await h.call(A, 'POST', '/users/invite', { role: 'owner', name: 'Owner One' }), tok = h.linkToken(link);
   eq((await h.call(null, 'POST', '/auth/link', { token: tok })).role, 'owner');
-  const b = { token: tok, email: 'O1@test.my', password: h.PW, name: 'Owner One', phone: '012', lang: 'zh', plan: 'M12' };
+  const b = { token: tok, password: h.PW, name: 'Owner One', phone: h.ph('o1@test.my'), lang: 'zh', plan: 'M12' };
   await code(h.call(null, 'POST', '/auth/set-password', { ...b, password: 'short' }, 400), 'password_weak');
-  await code(h.call(null, 'POST', '/auth/set-password', { ...b, email: 'boss@test.my' }, 409), 'email_exists');  // 填错不会浪费链接
+  await code(h.call(null, 'POST', '/auth/set-password', { ...b, phone: '+60' + h.ph('boss@test.my').slice(1) }, 409), 'phone_exists');  // 填错不会浪费链接
   const r = await h.call(null, 'POST', '/auth/set-password', { ...b, role: 'admin', status: 'x' });
-  eq(r.user.role, 'owner'); eq(r.user.status, 'active'); eq(r.user.email, 'o1@test.my');
-  await code(h.call(null, 'POST', '/auth/set-password', { ...b, email: 'other@test.my' }, 400), 'link_invalid');   // 只能用一次
-  O1 = { tok: (await h.call(null, 'POST', '/auth/login', { email: 'o1@TEST.my', password: h.PW })).token, id: r.user.id, code: r.user.referral_code };
+  eq(r.user.role, 'owner'); eq(r.user.status, 'active'); eq(r.user.phone, h.ph('o1@test.my'));
+  for (const bad of ['123', '81234567', 'abc', '12345678901234567']) await code(h.call(null, 'POST', '/auth/set-password', { ...b, token: h.linkToken((await h.call(A, 'POST', '/users/invite', { role: 'owner' })).link), phone: bad }, 400), 'phone_invalid');
+  await code(h.call(null, 'POST', '/auth/set-password', { ...b, phone: '0198887777' }, 400), 'link_invalid');   // 只能用一次
+  O1 = { tok: await h.login('o1@test.my'), id: r.user.id, code: r.user.referral_code };
   await h.call(O1.tok, 'GET', '/units');
+  // 同一个号码的不同写法都可登入
+  const n = h.ph('o1@test.my').replace(/\D/g, ''); for (const p of [n, '6' + n, '+6' + n, `+60 ${n.slice(1, 3)}-${n.slice(3)}`]) eq((await h.call(null, 'POST', '/auth/login', { phone: p, password: h.PW })).user.id, O1.id);
+  await h.call(null, 'POST', '/auth/login', { phone: 'boss@test.my', password: h.PW });   // 旧管理员仍可用 Email
+  for (const p of ['@', '-', '0', '%']) await h.call(null, 'POST', '/auth/login', { phone: p, password: h.PW }, 401);
 });
 
-test('邀请：重复 Email 被挡；同时两条空白链接互不影响；过期无效；重设密码后旧登入失效', async () => {
-  await code(h.call(A, 'POST', '/users/invite', { role: 'owner', email: 'o1@test.my' }, 409), 'email_exists');
+test('邀请：同时两条空白链接互不影响；过期无效；重设密码后旧登入失效', async () => {
   const l1 = (await h.call(A, 'POST', '/users/invite', { role: 'owner' })).link, l2 = (await h.call(A, 'POST', '/users/invite', { role: 'owner' })).link;
   for (const l of [l1, l2]) await h.call(null, 'POST', '/auth/link', { token: h.linkToken(l) });
   await db()`update email_tokens set expires_at = now() - interval '1 second' where email = '' and used_at is null`;
   await code(h.call(null, 'POST', '/auth/link', { token: h.linkToken(l1) }, 400), 'link_invalid');
-  await h.call(null, 'POST', '/auth/forgot', { email: 'o1@test.my' });
-  const old = O1.tok, r = await h.call(null, 'POST', '/auth/set-password', { token: h.lastMail('o1@test.my'), password: h.PW });
+  const reset = async () => h.linkToken((await h.call(A, 'POST', `/users/${O1.id}/reset-link`)).link), k1 = await reset(), k2 = await reset();
+  await code(h.call(null, 'POST', '/auth/link', { token: k1 }, 400), 'link_invalid'); eq((await h.call(null, 'POST', '/auth/link', { token: k2 })).phone, h.ph('o1@test.my'));   // 新链接一出，旧的失效
+  const old = O1.tok, r = await h.call(null, 'POST', '/auth/set-password', { token: k2, password: h.PW });
   await code(h.call(old, 'GET', '/me', undefined, 401), 'login_required'); O1.tok = r.token;
-  const n = h.outbox.length; await h.call(null, 'POST', '/auth/forgot', { email: 'nobody@test.my' }); eq(h.outbox.length, n);
+  // 换号码：不能用别人的；换了就用新号码登入
+  const m = { name: 'Owner One', lang: 'zh' }; await code(h.call(O1.tok, 'PATCH', '/me', { ...m, phone: h.ph('boss@test.my') }, 409), 'phone_exists');
+  await h.call(O1.tok, 'PATCH', '/me', { ...m, phone: '+65 8123 4567' }); await h.call(null, 'POST', '/auth/login', { phone: '6581234567', password: h.PW }); await h.call(null, 'POST', '/auth/login', { phone: h.ph('o1@test.my'), password: h.PW }, 401);
+  await h.call(O1.tok, 'PATCH', '/me', { ...m, phone: h.ph('o1@test.my') });
 });
 
 test('密码错误有次数限制；停用即登出', async () => {
   const e = await h.owner('evil@test.my', A, 'T3');
-  for (let i = 0; i < 10; i++) await h.call(null, 'POST', '/auth/login', { email: 'evil@test.my', password: 'wrong' }, 401);
-  await code(h.call(null, 'POST', '/auth/login', { email: 'evil@test.my', password: h.PW }, 429), 'too_many_attempts');
+  for (let i = 0; i < 10; i++) await h.call(null, 'POST', '/auth/login', { phone: h.ph('evil@test.my'), password: 'wrong' }, 401);
+  await code(h.call(null, 'POST', '/auth/login', { phone: h.ph('evil@test.my'), password: h.PW }, 429), 'too_many_attempts');
   await h.call(A, 'POST', `/users/${e.id}/status`, { status: 'disabled', reason: 'test' });
   await h.call(e.tok, 'GET', '/me', undefined, 401);
   O2 = await h.owner('o2@test.my', A, 'M12', O1.code);
@@ -418,7 +426,7 @@ test('到期提醒：30 天内到期、逾期、快到期；记下打开过 What
   const o = await h.owner('remind@test.my', A, 'M12'), u = await h.unit(o.tok, { name: 'RR' }), p = (await h.call(o.tok, 'GET', '/units'))[0].periods[0], d = await h.today();
   let r = await h.call(A, 'GET', '/reminders'); assert.ok(r.due_soon.some((b: any) => b.id === p.bills[0].id));
   await h.pay(o.tok, A, p.bills[0].id); await db()`update service_periods set start_date = ${d}::date - 335, end_date = ${d}::date + 30 where id = ${p.id}`;
-  r = await h.call(A, 'GET', '/reminders'); const x = r.expiring.find((e: any) => e.id === u.id); eq(x.days, 30); eq(x.opened_at, null); eq(x.owner_phone, '0123456789');
+  r = await h.call(A, 'GET', '/reminders'); const x = r.expiring.find((e: any) => e.id === u.id); eq(x.days, 30); eq(x.opened_at, null); eq(x.owner_phone, h.ph('remind@test.my'));
   await h.call(A, 'POST', '/reminders', { kind: 'expiring', ref: u.id }); assert.ok((await h.call(A, 'GET', '/reminders')).expiring.find((e: any) => e.id === u.id).opened_at);
   await db()`update service_periods set end_date = ${d}::date + 31 where id = ${p.id}`; assert.ok(!(await h.call(A, 'GET', '/reminders')).expiring.some((e: any) => e.id === u.id));
   await db()`update service_periods set end_date = ${d}::date + 5 where id = ${p.id}`; await h.call(o.tok, 'POST', `/units/${u.id}/renew`, { plan: 'M12' }); assert.ok(!(await h.call(A, 'GET', '/reminders')).expiring.some((e: any) => e.id === u.id), '已续约不再提醒');
@@ -550,7 +558,7 @@ test('验收 9：备份、校验、还原；损坏备份被拒；照片可由备
   const file = await h.call(A, 'GET', `/backups/${b.id}/download`);
   await h.call(A, 'POST', `/backups/${b.id}/restore`, { password: h.PW, reason: '演习' });
   await h.call(A, 'GET', '/me', undefined, 401);                                           // 还原后全部人重新登入
-  A = (await h.call(null, 'POST', '/auth/login', { email: 'boss@test.my', password: h.PW })).token; O1.tok = (await h.call(null, 'POST', '/auth/login', { email: 'o1@test.my', password: h.PW })).token;
+  A = await h.login('boss@test.my'); O1.tok = await h.login('o1@test.my');
   await h.call(A, 'GET', '/tickets/' + extra.id, undefined, 404);
   const now = await db()`select count(*)::int n, sum(amount_sen)::int s from ledger_entries`; assert.deepEqual({ ...now[0] }, { ...before[0] });
   assert.ok((await db()`select count(*)::int n from audit_logs`)[0].n > logs, '操作纪录保留');
@@ -558,16 +566,16 @@ test('验收 9：备份、校验、还原；损坏备份被拒；照片可由备
   await assert.rejects(db()`delete from ledger_entries`, /append-only/);
   const pre = (await h.call(A, 'GET', '/backups')).backups.find((x: any) => x.kind === 'pre_restore');
   await h.call(A, 'POST', `/backups/${pre.id}/restore`, { password: h.PW, reason: '回到还原前' });
-  A = (await h.call(null, 'POST', '/auth/login', { email: 'boss@test.my', password: h.PW })).token; await h.call(A, 'GET', '/tickets/' + extra.id);
+  A = await h.login('boss@test.my'); await h.call(A, 'GET', '/tickets/' + extra.id);
   // 旧版本的备份（没有新表、新栏位）也能还原；还原到号码较小的资料库不会撞号
   { const j = JSON.parse(gunzipSync(file).toString()); for (const t of ['zones', 'announcements', 'announcement_reads', 'bank_checks', 'bank_matches', 'reminders']) delete j.tables[t];
     j.tables.files = j.tables.files.filter((f: any) => !f.announcement_id); for (const f of j.tables.files) delete f.announcement_id;
     for (const p of j.tables.payments) delete p.receipt_no; for (const x of j.tables.tickets) delete x.prep_note, delete x.service; for (const x of j.tables.units) delete x.zone_id; for (const x of j.tables.users) delete x.share_bp; j.tables.settings = j.tables.settings.filter((s: any) => !/^(company_|bank_opening|technician)/.test(s.key));
     const old = await h.call(A, 'POST', '/backups/import', new Uint8Array(gzipSync(JSON.stringify(j)))); await db()`select setval('rooma.bill_no', 1)`;
     await h.call(A, 'POST', `/backups/${old.id}/restore`, { password: h.PW, reason: '旧版本' });
-    A = (await h.call(null, 'POST', '/auth/login', { email: 'boss@test.my', password: h.PW })).token; eq((await h.call(A, 'GET', '/settings')).company_name, 'ROOMA LIVING PLT'); eq((await h.call(A, 'GET', '/service-info')).zones.length, 6);
+    A = await h.login('boss@test.my'); eq((await h.call(A, 'GET', '/settings')).company_name, 'ROOMA LIVING PLT'); eq((await h.call(A, 'GET', '/service-info')).zones.length, 6);
     const [{ mx, seq }] = await db()`select max(substr(no, 5)::int) mx, (select last_value::int from bill_no) seq from bills`; assert.ok(seq >= mx);
-    await h.call(A, 'POST', `/backups/${pre.id}/restore`, { password: h.PW, reason: '回来' }); A = (await h.call(null, 'POST', '/auth/login', { email: 'boss@test.my', password: h.PW })).token; }
+    await h.call(A, 'POST', `/backups/${pre.id}/restore`, { password: h.PW, reason: '回来' }); A = await h.login('boss@test.my'); }
   // 由下载档汇入
   const imp = await h.call(A, 'POST', '/backups/import', file); await h.call(A, 'POST', `/backups/${imp.id}/verify`);
   await code(h.call(A, 'POST', '/backups/import', new Uint8Array([1, 2, 3]), 400), 'backup_invalid');
@@ -587,8 +595,8 @@ test('安全：匿名角色读不到资料库；档案伪装、SQL 注入字串�
   const cors = async (o: string) => (await h.app.request('/api/health', { headers: { origin: o } })).headers.get('access-control-allow-origin');
   eq(await cors('https://app.test'), 'https://app.test'); eq(await cors('https://evil.test'), null);
   assert.ok((await h.call(A, 'GET', '/audit')).length > 20);
-  for (const x of ['admin', 'owner']) await h.call(x === 'admin' ? A : (O1.tok = (await h.call(null, 'POST', '/auth/login', { email: 'o1@test.my', password: h.PW })).token), 'GET', '/dashboard');
-  T1.tok = (await h.call(null, 'POST', '/auth/login', { email: 't1@test.my', password: h.PW })).token; await h.call(T1.tok, 'GET', '/dashboard'); await h.call(T1.tok, 'GET', '/tickets');
+  for (const x of ['admin', 'owner']) await h.call(x === 'admin' ? A : (O1.tok = await h.login('o1@test.my')), 'GET', '/dashboard');
+  T1.tok = await h.login('t1@test.my'); await h.call(T1.tok, 'GET', '/dashboard'); await h.call(T1.tok, 'GET', '/tickets');
 });
 
 test('没有环境变数时由 Vault 读取钥匙；没有钥匙就拒绝保存门锁资料', async () => {

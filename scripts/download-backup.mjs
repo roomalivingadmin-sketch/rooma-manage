@@ -9,7 +9,7 @@ import { gunzipSync } from 'node:zlib';
 const [api, dir] = process.argv.slice(2);
 if (!api || !dir) { console.error('用法：node scripts/download-backup.mjs <API 网址> <资料夹>'); process.exit(1); }
 const rl = createInterface({ input: process.stdin, output: process.stdout });
-const email = process.env.ROOMA_EMAIL ?? await rl.question('管理员 Email：');
+const phone = process.env.ROOMA_PHONE ?? await rl.question('管理员电话号码：');
 const password = process.env.ROOMA_PASSWORD ?? await rl.question('密码（输入时会显示）：');
 rl.close();
 const sha = b => createHash('sha256').update(b).digest('hex');
@@ -19,7 +19,7 @@ const call = async (method, path, body) => {
   if (!r.ok) throw new Error(`${path} ${r.status} ${await r.text()}`);
   return r;
 };
-token = (await (await call('POST', '/auth/login', { email, password })).json()).token;
+token = (await (await call('POST', '/auth/login', { phone, password })).json()).token;
 try {
   const b = (await (await call('GET', '/backups')).json()).backups[0];
   if (!b) throw new Error('系统还没有备份');

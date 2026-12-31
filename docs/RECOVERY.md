@@ -7,7 +7,7 @@
 | 全部业务资料 | 每天一次；随时可手动；每次还原前自动 | `rooma-backup`，以及第二位置（如已设定） |
 | 照片、收据 | 每小时复制新档案，每次最多 25 张 | 同上 |
 
-自动备份保留 30 天，另外每月第一份长期保留。每份备份写入后立即读回比对 SHA-256。登入状态和 Email 链接不备份。
+自动备份保留 30 天，另外每月第一份长期保留。每份备份写入后立即读回比对 SHA-256。登入状态和一次性链接不备份。
 
 **备份档含客户电话、地址和加密后的密码，请当机密档案保管。** 门锁资料在备份内仍是加密的，还原时需要同一把 `rooma_data_key`。
 
@@ -46,7 +46,6 @@ node scripts/download-backup.mjs https://<REF>.supabase.co/functions/v1/api D:\R
 | 网页打不开 | 静态主机和网域 DNS |
 | 显示「连不上网络」 | 开 API 的 `/health`；检查 `ALLOWED_ORIGINS` 是否和网址完全一样 |
 | `/health` 出错 | Supabase 专案状态；Edge Functions → Logs |
-| 收不到 Email | Resend 的寄送纪录和网域验证；期间由管理员建立重设链接 |
 | 超过 26 小时没有新备份 | SQL Editor：`select * from cron.job_run_details order by start_time desc limit 5;`，并先手动备份 |
 
 ## 演习

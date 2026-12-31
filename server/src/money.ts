@@ -344,7 +344,7 @@ money.get('/reports/owner', need('admin', 'owner'), async c => {
   const u = me(c), m = month(c.req.query('month')), t = db();
   const owner = u.role === 'owner' ? u.id : c.req.query('owner_id');
   if (!isUuid(owner)) throw bad('field_invalid', { field: 'owner_id' });
-  const [o] = await t`select id, name, email, phone from users where id = ${owner} and role = 'owner'`; if (!o) throw notFound();
+  const [o] = await t`select id, name, phone from users where id = ${owner} and role = 'owner'`; if (!o) throw notFound();
   // 时间戳记转成马来西亚日期才比较月份
   const inM = (col: any) => t`(${col} at time zone 'Asia/Kuala_Lumpur')::date >= ${m}::date and (${col} at time zone 'Asia/Kuala_Lumpur')::date < ${m}::date + interval '1 month'`;
   const tk = await t`select t.id, t.no, t.location, t.description, t.status, t.created_at, t.completed_at, t.is_warranty, x.name unit_name, ${inM(t`t.created_at`)} submitted_in, coalesce(${inM(t`t.completed_at`)}, false) completed_in

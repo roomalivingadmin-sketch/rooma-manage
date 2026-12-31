@@ -13,9 +13,9 @@ export async function freshDb(name: string) {
   return url;
 }
 export async function boot(name: string) {
-  Object.assign(process.env, { APP_ENV: 'development', EMAIL_MODE: 'capture', DATABASE_URL: await freshDb(name), APP_URL: 'https://app.test', ALLOWED_ORIGINS: 'https://app.test',
+  Object.assign(process.env, { APP_ENV: 'development', DATABASE_URL: await freshDb(name), APP_URL: 'https://app.test', ALLOWED_ORIGINS: 'https://app.test',
     DATA_KEY: Buffer.alloc(32, 7).toString('base64'), CRON_SECRET: 'x'.repeat(40) });
-  const { makeApp } = await import('../src/app.ts'), core = await import('../src/core.ts'), { stores } = await import('../src/storage.ts'), { outbox } = await import('../src/mail.ts'), money = await import('../src/money.ts'), units = await import('../src/units.ts');
+  const { makeApp } = await import('../src/app.ts'), core = await import('../src/core.ts'), { stores } = await import('../src/storage.ts'), money = await import('../src/money.ts'), units = await import('../src/units.ts');
   const mem = () => { const m = new Map<string, Uint8Array>(); return { m, async put(k: string, d: Uint8Array) { m.set(k, d); }, async get(k: string) { return m.get(k) ?? null; }, async del(k: string) { m.delete(k); }, async signPut(k: string) { return 'mem:' + k; }, async signGet(k: string) { return 'mem:' + k; } }; };
   const main = mem(), backup = mem(), second = mem();
   stores.main = main; stores.backup = backup; stores.second = second;
@@ -29,20 +29,22 @@ export async function boot(name: string) {
     return out;
   };
   const linkToken = (s: string) => /token=([0-9a-f]{64})/.exec(s)![1];
-  const lastMail = (to: string) => linkToken(outbox.filter(m => m.to === to).at(-1)!.text);
+  /** 测试用：每个代号有固定、不重复的电话 */
+  const phones = new Map<string, string>(), ph = (who: string) => phones.get(who) ?? (phones.set(who, '012-345 ' + String(1000 + phones.size)), phones.get(who)!);
+  const login = async (who: string) => (await call(null, 'POST', '/auth/login', { phone: ph(who), password: PW })).token as string;
   const PW = 'Correct-horse-9';
   const admin = async () => {
     const [{ l }] = await core.db()`select bootstrap_admin('boss@test.my', 'https://app.test') l`;
-    return (await call(null, 'POST', '/auth/set-password', { token: linkToken(l), password: PW, name: 'Boss', phone: '0100', lang: 'zh' })).token as string;
+    return (await call(null, 'POST', '/auth/set-password', { token: linkToken(l), password: PW, name: 'Boss', phone: ph('boss@test.my'), lang: 'zh' })).token as string;
   };
   const owner = async (mail: string, a: string, plan = 'M12', code = '') => {
     const { link } = await call(a, 'POST', '/users/invite', { role: 'owner' });
-    const r = await call(null, 'POST', '/auth/set-password', { token: linkToken(link), email: mail, password: PW, name: mail.split('@')[0], phone: '0123456789', lang: 'zh', plan, referral_code: code });
+    const r = await call(null, 'POST', '/auth/set-password', { token: linkToken(link), password: PW, name: mail.split('@')[0], phone: ph(mail), lang: 'zh', plan, referral_code: code });
     return { tok: r.token as string, id: r.user.id as string, code: r.user.referral_code as string };
   };
   const tech = async (mail: string, a: string) => {
-    const { link } = await call(a, 'POST', '/users/invite', { email: mail, name: mail.split('@')[0], role: 'technician' });
-    const r = await call(null, 'POST', '/auth/set-password', { token: linkToken(link), password: PW, name: mail.split('@')[0], phone: '019', lang: 'ms' });
+    const { link } = await call(a, 'POST', '/users/invite', { name: mail.split('@')[0], role: 'technician' });
+    const r = await call(null, 'POST', '/auth/set-password', { token: linkToken(link), password: PW, name: mail.split('@')[0], phone: ph(mail), lang: 'ms' });
     return { tok: r.token as string, id: r.user.id as string };
   };
   let n = 0;
@@ -57,6 +59,6 @@ export async function boot(name: string) {
     await call(a, 'POST', `/payments/${b.payments[0].id}/review`, { approve: true, received_sen: b.total_sen, received_on: await today() });
     return b.payments[0].id as string;
   };
-  return { app, call, core, stores: { main, backup, second }, outbox, money, units, admin, owner, tech, photo, today, unit, ticket, pay, PW, lastMail, linkToken, jpg };
+  return { app, call, core, stores: { main, backup, second }, money, units, admin, owner, tech, photo, today, unit, ticket, pay, PW, ph, login, linkToken, jpg };
 }
 export type T = Awaited<ReturnType<typeof boot>>;

@@ -4,7 +4,7 @@ import type { Context } from 'hono';
 // ───────── 环境变数 ─────────
 export interface Env {
   DATABASE_URL: string; APP_ENV: string; APP_URL: string; ALLOWED_ORIGINS: string; DATA_KEY: string;
-  RESEND_API_KEY?: string; EMAIL_FROM?: string; CRON_SECRET?: string;
+  CRON_SECRET?: string;
 }
 const g = globalThis as any;
 export const env = (k: string): string | undefined => (g.Deno ? g.Deno.env.get(k) : g.process.env[k]) || undefined;
@@ -83,10 +83,13 @@ export const coord = (b: Body, k: string, lim: number): number | null => {
   if (typeof v !== 'number' || !Number.isFinite(v) || Math.abs(v) > lim) throw bad('field_invalid', { field: k });
   return v;
 };
-export const email = (b: Body): string => {
-  const e = str(b, 'email', { max: 200 }).toLowerCase();
-  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(e)) throw bad('field_invalid', { field: 'email' });
-  return e;
+/** 同一个号码的不同写法变成同一个登入名（和资料库的 phone_key 一样） */
+export const phoneKey = (p: string): string => p.replace(/\D/g, '').replace(/^00/, '').replace(/^0/, '60');
+/** 登入用的电话：马来西亚 01x…／60…，新加坡 65…，其他国家要有 + */
+export const phone = (b: Body): string => {
+  const p = str(b, 'phone', { max: 30 }), k = phoneKey(p);
+  if (!(/^60\d{8,10}$/.test(k) || /^65\d{8}$/.test(k) || (/^(\+|00)/.test(p) && /^\d{8,15}$/.test(k) && !/^6[05]/.test(k)))) throw bad('phone_invalid', { field: 'phone' });
+  return p;
 };
 export const password = (b: Body): string => {
   const p = b.password;
@@ -152,7 +155,7 @@ export const audit = async (t: Sql, c: Context | null, action: string, type: str
   const u = c ? me(c) : null;
   const j = (x: any) => (x == null ? null : t.json(clean(x)));
   await t`insert into audit_logs(actor_id, actor_name, actor_role, action, object_type, object_id, before, after, reason, ip)
-    values (${u?.id ?? null}, ${u?.name || u?.email || '系统'}, ${u?.role ?? 'system'}, ${action}, ${type}, ${id}, ${j(before)}, ${j(after)}, ${reason}, ${c ? ip(c) : ''})`;
+    values (${u?.id ?? null}, ${u?.name || u?.phone || '系统'}, ${u?.role ?? 'system'}, ${action}, ${type}, ${id}, ${j(before)}, ${j(after)}, ${reason}, ${c ? ip(c) : ''})`;
 };
 export const setting = async (t: Sql, k: string): Promise<any> => (await t`select value from settings where key = ${k}`)[0]?.value;
 export const today = async (t: Sql): Promise<string> => (await t`select today() d`)[0].d;

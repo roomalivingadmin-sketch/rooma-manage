@@ -23,7 +23,6 @@ Edge Functions → Secrets 可以放的设定（不放就用预设值）：
 | 名称 | 用途 |
 |---|---|
 | `APP_URL` `ALLOWED_ORIGINS` | 换网域时填新网址 |
-| `RESEND_API_KEY` `EMAIL_FROM` | 寄 Email，见第 3 步 |
 | `DATA_KEY` `CRON_SECRET` | 不想用 Vault 时才填 |
 | `S3_*` | 第二备份位置，见第 6 步 |
 
@@ -31,12 +30,9 @@ Edge Functions → Secrets 可以放的设定（不放就用预设值）：
 
 推送到 `main` 后，GitHub Actions「Deploy web」会自动更新 GitHub Pages。API 网址写在 `web/public/config.js`。
 
-## 3. Email（Resend）
+## 3. 登入
 
-1. 开 Resend 账户，新增你的网域，依它的指示到网域 DNS 加记录，等状态变成 Verified。
-2. 建立 API key，填回第 1 步的 `RESEND_API_KEY`；`EMAIL_FROM` 例如 `ROOMA MANAGE <noreply@roomaliving.my>`。
-
-这步可以不做：注册本来就用一次性链接。未接通时，忘记密码要由管理员建立重设链接。
+每个人用电话号码和密码登入，系统不寄 Email。注册和重设密码都用管理员建立的一次性链接。
 
 ## 4. 第一位管理员
 
@@ -59,7 +55,7 @@ select rooma.bootstrap_admin('你的 Email', '<网址>');
 ## 7. 上线前检查
 
 - [ ] 管理员登入，填收款银行资料、维修价目、账单到期天数
-- [ ] 用自己的另一个 Email 走一次：一次性链接注册 → 新增单位 → 报修 → 派工 → 完工 → 账单 → 收据
+- [ ] 用自己的另一个电话号码走一次：一次性链接注册 → 新增单位 → 报修 → 派工 → 完工 → 账单 → 收据
 - [ ] 用真 iPhone 和 Android 各拍照上传一次
 - [ ] 做一次备份，并用 `scripts/download-backup.mjs` 下载到电脑
 - [ ] 正式开放前还原到测试之前的备份，清走试用资料

@@ -33,7 +33,7 @@ const web = createServer((q, r) => {
   try { r.writeHead(200, { 'content-type': ({ '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml', '.png': 'image/png' } as any)[extname(p)] ?? 'text/html' }).end(readFileSync(join('web/dist', p === '/' ? 'index.html' : p))); } catch { r.writeHead(404).end(); }
 }).listen(5180);
 const mails: any[] = [];
-const deno = spawn('npx', ['deno', 'run', '-A', 'supabase/functions/api/index.js'], { detached: true, env: { ...process.env, DENO_SERVE_ADDRESS: 'tcp:127.0.0.1:8788', APP_ENV: 'development', EMAIL_MODE: 'capture', EMAIL_LOG: '1', DATABASE_URL: '', SUPABASE_DB_URL: DB,
+const deno = spawn('npx', ['deno', 'run', '-A', 'supabase/functions/api/index.js'], { detached: true, env: { ...process.env, DENO_SERVE_ADDRESS: 'tcp:127.0.0.1:8788', APP_ENV: 'development', DATABASE_URL: '', SUPABASE_DB_URL: DB,
   SUPABASE_URL: 'http://localhost:9911', SUPABASE_SECRET_KEYS: JSON.stringify({ default: KEY }), APP_URL: 'http://localhost:5180', ALLOWED_ORIGINS: 'http://localhost:5180', CRON_SECRET: 'c'.repeat(40) } });
 deno.stdout.on('data', (d: Buffer) => { for (const l of d.toString().split('\n')) if (l.startsWith('MAIL ')) mails.push(JSON.parse(l.slice(5))); else if (l.trim()) console.log('[api]', l); });
 deno.stderr.on('data', (d: Buffer) => { const s = d.toString(); if (!/Download|Listening|Warning|Initialize/.test(s)) console.log('[api!]', s.trim()); });
@@ -69,16 +69,16 @@ try {
   const A = await mk('admin', false), O = await mk('owner', true), O2 = await mk('owner2', false), T = await mk('tech', true, 'ms');
   const PW = 'Kuat-sekali-2027';
   const [{ l }] = await sql`select rooma.bootstrap_admin('admin@example.test', 'http://localhost:5180') l`;
-  await A.goto(l); await A.getByLabel('密码').fill(PW); await A.getByLabel('姓名').fill('管理员测试'); await A.getByLabel('电话').fill('0123456789'); await btn(A, '保存').click(); await A.getByText('你好，').waitFor(); await shot(A, 'admin-home-empty');
+  await A.goto(l); await A.getByLabel('密码').fill(PW); await A.getByLabel('姓名').fill('管理员测试'); await A.getByLabel('电话号码').fill('0123456789'); await btn(A, '保存').click(); await A.getByText('你好，').waitFor(); await shot(A, 'admin-home-empty');
 
   const signup = async (p: Page, mail: string, name: string, plan: string, ref = '') => {
     if (process.env.PRICE_SQL && !(await sql`select 1 from rooma.price_items where code = 'P01'`).length) { await sql.unsafe(readFileSync(process.env.PRICE_SQL, 'utf8')); await nav(A, 'prices'); await A.reload(); await A.getByText(/^24\d 项$/).waitFor(); await A.getByLabel('搜索编号或名称').fill('马桶'); await shot(A, 'admin-prices-search'); await A.getByLabel('搜索编号或名称').fill(''); await A.getByLabel('分类').selectOption('A'); await A.getByText('20 项', { exact: true }).waitFor(); }
   await nav(A, 'users'); await A.reload(); await btn(A, '建立注册链接').click(); await btn(A, '建立一次性链接').click(); const l = await dlg(A).locator('textarea').inputValue(); if (name === '屋主甲') await shot(A, 'admin-invite');
-    await p.goto(l); await p.getByLabel('Email').fill(mail); await p.getByLabel('密码').fill(PW); await p.getByLabel('姓名').fill(name); await p.getByLabel('电话').fill('0177778888'); await p.getByText(plan, { exact: true }).click(); if (ref) await p.getByLabel('介绍码').fill(ref);
+    await p.goto(l); await p.getByLabel('电话号码').fill(mail); await p.getByLabel('密码').fill(PW); await p.getByLabel('姓名').fill(name); await p.getByText(plan, { exact: true }).click(); if (ref) await p.getByLabel('介绍码').fill(ref);
     if (name === '屋主甲') await shot(p, 'owner-signup'); await btn(p, '保存').click(); await p.getByText('你好，').waitFor(); await nav(p, 'account');
-    await p.locator('main').getByRole('button', { name: '登出', exact: true }).click(); await p.getByLabel('Email').fill(mail); await p.getByLabel('密码').fill(PW); await btn(p, '登入').click(); await p.getByText('你好，').waitFor();
+    await p.locator('main').getByRole('button', { name: '登出', exact: true }).click(); await p.getByRole('link', { name: '忘记密码' }).waitFor(); if (name === '屋主甲') await shot(p, 'login'); await p.getByLabel('电话号码').fill('+6' + mail); await p.getByLabel('密码').fill(PW); await btn(p, '登入').click(); await p.getByText('你好，').waitFor();
   };
-  await signup(O, 'o1@example.test', '屋主甲', '12 个月'); ok('1 管理员建立一次性链接，屋主自己填 Email、密码、配套后登入（手机尺寸）');
+  await signup(O, '0177778888', '屋主甲', '12 个月'); ok('1 管理员建立一次性链接，屋主自己填电话、密码、配套后登入（手机尺寸）');
 
   { const F = await mk('forgot', true); await F.goto('http://localhost:5180/#/forgot'); await F.getByText('一次性链接给你').waitFor(); if (await F.locator('input').count()) throw new Error('忘记密码不应要 Email'); await shot(F, 'forgot'); await F.context().close(); }
   // 设定价目、收款资料
@@ -93,11 +93,11 @@ try {
   // 报修
   const report = async (p: Page, u: string, where: string) => { await nav(p, 'tickets/new'); await p.locator('form select').first().selectOption({ label: u }); await p.getByLabel('哪个地方').fill(where); await p.getByLabel('问题', { exact: true }).fill('漏水，关不紧'); await upload(p); if (where === '厨房水龙头') await addVideo(p); await p.getByText('每次维修要收上门服务费 RM80.00').waitFor(); await p.getByText('市中心路线每星期三上门').waitFor(); await p.getByText('最多等 10 分钟').waitFor(); if (where === '厨房水龙头') { const lk = decodeURIComponent((await p.getByRole('link', { name: '帮我联络' }).getAttribute('href'))!); if (!lk.includes('wa.me/60167144316') || !lk.includes('开锁')) throw new Error(lk); await shot(p, 'owner-report'); } await btn(p, '提交报修').click(); await p.getByRole('heading', { name: new RegExp(where) }).waitFor(); return p.url().split('/').at(-1)!; };
   const t1 = await report(O, 'A-01', '厨房水龙头'); await shot(O, 'owner-ticket');
-  await signup(O2, 'o2@example.test', '屋主乙', '6 个月'); await nav(O2, 'tickets/' + t1); await O2.getByText('找不到资料').waitFor(); await nav(O2, 'tickets'); await O2.getByText('没有符合的工单').waitFor(); await nav(O2, 'users'); await O2.getByText('你好，').waitFor(); ok('3 屋主提交维修和照片；另一屋主打开网址也看不到');
+  await signup(O2, '0177779999', '屋主乙', '6 个月'); await nav(O2, 'tickets/' + t1); await O2.getByText('找不到资料').waitFor(); await nav(O2, 'tickets'); await O2.getByText('没有符合的工单').waitFor(); await nav(O2, 'users'); await O2.getByText('你好，').waitFor(); ok('3 屋主提交维修和照片；另一屋主打开网址也看不到');
 
   // 师傅
   await nav(A, 'users'); await A.reload(); await btn(A, '建立注册链接').click(); await dlg(A).getByLabel('角色').selectOption('technician'); await dlg(A).getByLabel('姓名').fill('Ahmad'); await btn(A, '建立一次性链接').click(); const inv = await dlg(A).locator('textarea').inputValue();
-  await T.goto(inv); await T.getByLabel('Email').fill('t@example.test'); await T.getByLabel('Kata laluan').fill(PW); await T.getByLabel('Telefon').fill('0190001111'); await btn(T, 'Simpan').click(); await T.getByText('Hai, ').waitFor();
+  await T.goto(inv); await T.getByLabel('Nombor telefon').fill('0190001111'); await T.getByLabel('Kata laluan').fill(PW); await btn(T, 'Simpan').click(); await T.getByText('Hai, ').waitFor();
   const t2 = await report(O, 'B-02', '房间门');
   for (const t of [t1, t2]) { await nav(A, 'tickets/' + t); await btn(A, '接受，待安排').click(); await A.locator('.head .chip', { hasText: '待安排' }).waitFor(); }
   await A.getByText('预计上门：').waitFor(); await nav(O, 'tickets/' + t1); await O.reload(); await O.getByText('星期三').first().waitFor(); await shot(O, 'owner-planned'); await nav(A, 'tickets/' + t2); await shot(A, 'admin-ticket');
@@ -156,9 +156,9 @@ try {
   await nav(A, 'news'); await btn(A, '发公告').click(); await dlg(A).getByLabel('标题', { exact: true }).fill('新年休息通知'); await dlg(A).getByLabel('内容', { exact: true }).fill('1 月 1 日休息一天。'); await upload(A, dlg(A)); await btn(A, '保存').click(); await A.getByText('0／2 位屋主已读').waitFor(); await nav(O, ''); await O.reload(); await O.getByText('新年休息通知').waitFor(); await O.locator('.photos img').first().waitFor(); await shot(O, 'owner-news'); await btn(O, '知道了').click(); await O.getByText('新年休息通知').waitFor({ state: 'detached' }); await A.reload(); await A.getByText('1／2 位屋主已读').waitFor(); await shot(A, 'admin-news'); ok('公告：屋主首页看到，按知道了就收起');
   await nav(A, 'backups'); await btn(A, '备份照片').click(); await A.getByText('剩 0 张').waitFor(); await btn(A, '校验照片').click(); await A.getByText(/损坏 0/).waitFor(); await btn(A, '立即备份').click(); await A.getByText('备份完成并已校验').waitFor(); await shot(A, 'admin-backups');
   await nav(A, 'audit'); await A.getByText('建立备份').first().waitFor(); await A.locator('details').nth(3).click(); await shot(A, 'admin-audit');
-  await nav(A, 'backups'); await A.locator('.stop', { hasText: '手动' }).first().getByRole('button', { name: '还原', exact: true }).click(); await dlg(A).getByLabel('你的密码').fill(PW); await dlg(A).getByLabel('原因').fill('演习'); A.once('dialog', d => d.accept()); await btn(A, '还原到这个时间').click(); await A.getByRole('heading', { name: '登入' }).waitFor(); await A.getByLabel('Email').fill('admin@example.test'); await A.getByLabel('密码').fill(PW); await btn(A, '登入').click(); await A.getByRole('heading', { name: '备份还原' }).waitFor(); await nav(A, ''); await A.getByText('你好，').waitFor(); await shot(A, 'admin-home'); ok('9 报告、收支、余额、备份、还原、操作纪录');
+  await nav(A, 'backups'); await A.locator('.stop', { hasText: '手动' }).first().getByRole('button', { name: '还原', exact: true }).click(); await dlg(A).getByLabel('你的密码').fill(PW); await dlg(A).getByLabel('原因').fill('演习'); A.once('dialog', d => d.accept()); await btn(A, '还原到这个时间').click(); await A.getByRole('heading', { name: '登入' }).waitFor(); await A.getByLabel('电话号码').fill('0123456789'); await A.getByLabel('密码').fill(PW); await btn(A, '登入').click(); await A.getByRole('heading', { name: '备份还原' }).waitFor(); await nav(A, ''); await A.getByText('你好，').waitFor(); await shot(A, 'admin-home'); ok('9 报告、收支、余额、备份、还原、操作纪录');
 
-  { const run = async () => (await promisify(execFile)('node', ['scripts/download-backup.mjs', 'http://localhost:8788/api', OUT + '/download'], { env: { ...process.env, ROOMA_EMAIL: 'admin@example.test', ROOMA_PASSWORD: PW }, encoding: 'utf8' })).stdout;
+  { const run = async () => (await promisify(execFile)('node', ['scripts/download-backup.mjs', 'http://localhost:8788/api', OUT + '/download'], { env: { ...process.env, ROOMA_PHONE: '0123456789', ROOMA_PASSWORD: PW }, encoding: 'utf8' })).stdout;
     const a = await run(), b = await run(); if (!/失败 0/.test(a) || !/新下载 0/.test(b)) throw new Error(a + b); ok('备份和照片下载到电脑，逐个校验'); }
   // 手机版管理员 + 深色 + 三语
   await A.setViewportSize({ width: 390, height: 844 }); for (const h of ['', 'tickets', 'dispatch', 'bills', 'units', 'users', 'zones', 'wages', 'finance', 'reminders', 'news', 'bank', 'report', 'prices', 'rewards', 'backups', 'audit', 'account', 'tickets/' + t1]) { await nav(A, h); await A.locator('main h1').waitFor(); await shot(A, 'm-admin-' + (h.split('/').join('-').slice(0, 14) || 'home')); }
@@ -167,7 +167,7 @@ try {
   await A.setViewportSize({ width: 1366, height: 850 }); await nav(A, 'account'); await btn(A, '改用暗色').click(); await btn(A, 'EN').click(); await A.getByRole('heading', { name: 'My account' }).waitFor(); await A.reload(); await A.getByRole('heading', { name: 'My account' }).waitFor(); await nav(A, 'tickets/' + t1); await A.locator('.photos img').first().waitFor(); await shot(A, 'dark-ticket');
   // 屋主、师傅的画面（手机和电脑），再从选单登出
   await assign2(); 
-  for (const [p, n, more, out] of [[O, 'owner', '更多', '登出'], [T, 'tech', '更多', '登出']] as [Page, string, string, string][]) { await sql`update rooma.users set lang = 'zh' where email = 't@example.test'`; await p.evaluate(() => { localStorage.setItem('rm-lang', 'zh'); }); await nav(p, ''); await p.reload(); await p.getByRole('heading', { name: '登入' }).waitFor(); await p.getByLabel('Email').fill(n === 'tech' ? 't@example.test' : 'o1@example.test'); await p.getByLabel('密码').fill(PW); await btn(p, '登入').click();
+  for (const [p, n, more, out] of [[O, 'owner', '更多', '登出'], [T, 'tech', '更多', '登出']] as [Page, string, string, string][]) { await sql`update rooma.users set lang = 'zh' where role = 'technician'`; await p.evaluate(() => { localStorage.setItem('rm-lang', 'zh'); }); await nav(p, ''); await p.reload(); await p.getByRole('heading', { name: '登入' }).waitFor(); await p.getByLabel('电话号码').fill(n === 'tech' ? '0190001111' : '0177778888'); await p.getByLabel('密码').fill(PW); await btn(p, '登入').click();
     await p.getByText('你好，').waitFor(); await p.waitForTimeout(600); await p.screenshot({ path: `${OUT}/view-${n}-phone.png` });
     await btn(p, more).click(); await p.locator('.drawer').waitFor(); await p.waitForTimeout(300); await p.screenshot({ path: `${OUT}/view-${n}-more.png` }); await p.locator('.drawer').getByRole('button', { name: '关闭' }).click();
     await p.setViewportSize({ width: 1280, height: 800 }); await p.waitForTimeout(500); await p.screenshot({ path: `${OUT}/view-${n}-pc.png` }); await p.setViewportSize({ width: 390, height: 844 });
