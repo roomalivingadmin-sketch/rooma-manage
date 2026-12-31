@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Field, Form, L, Load, api, go, parsePlace, planName, rm, setLang, setToken, state, useGet, useMe } from './lib.tsx';
+import { Field, Form, L, Load, api, go, parsePlace, planName, rm, setLang, setToken, state, useGet, useMe, wa } from './lib.tsx';
 import type { Lang } from './lib.tsx';
 
 const In = ({ v, set, ...p }: any) => <input value={v} onChange={e => set(e.target.value)} {...p} />;
@@ -12,13 +12,13 @@ export function Login({ done }: { done: (u: any) => void }) {
       <Field label="Email"><In v={e} set={setE} {...mailProps} /></Field><Field label={L('密码', 'Kata laluan', 'Password')}><In v={p} set={setP} type="password" autoComplete="current-password" required /></Field></Form>
     <div className="row sp" style={{ marginTop: '.8rem' }}><a href="#/forgot">{L('忘记密码', 'Lupa kata laluan', 'Forgot password')}</a></div></div>;
 }
-function MailForm({ title, text, path, sent }: { title: string; text: string; path: string; sent: string }) {
-  const [e, setE] = useState(''), [ok, setOk] = useState(false);
-  return <div className="card"><h1 style={{ marginBottom: '.6rem' }}>{title}</h1>{ok ? <div className="note green">{sent}</div> : <Form submit={L('寄出链接', 'Hantar pautan', 'Send link')} onSubmit={async () => { await api('POST', path, { email: e }); setOk(true); }}><p className="mute">{text}</p><Field label="Email"><In v={e} set={setE} {...mailProps} /></Field></Form>}
-    <p><a href="#/">{L('回到登入', 'Kembali ke log masuk', 'Back to log in')}</a></p></div>;
+/** 系统不寄 Email：由管理员建立一次性重设链接，用 WhatsApp 传给本人 */
+function AskReset({ email = '' }: { email?: string }) {
+  const [c] = useGet('/public/contact');
+  return <><p>{L('请联络 ROOMA。我们会传一个一次性链接给你，打开就可以设新密码。', 'Hubungi ROOMA. Kami akan hantar pautan sekali guna untuk tetapkan kata laluan baharu.', 'Contact ROOMA. We will send you a one-time link to set a new password.')}</p>
+    {c?.phone && <a className="btn pri" target="_blank" rel="noopener" href={wa(c.phone, L('你好，我要重设 ROOMA MANAGE 的密码。', 'Hai, saya mahu tetapkan semula kata laluan ROOMA MANAGE.', 'Hi, I need to reset my ROOMA MANAGE password.') + (email ? `\nEmail: ${email}` : ''))}>{L('WhatsApp 联络 ROOMA', 'WhatsApp ROOMA', 'WhatsApp ROOMA')}</a>}</>;
 }
-export const Forgot = () => <MailForm path="/auth/forgot" title={L('忘记密码', 'Lupa kata laluan', 'Forgot password')} text={L('我们会寄出重设链接，1 小时内有效，只能用一次。', 'Pautan sah 1 jam dan sekali guna.', 'We will send a reset link, valid for 1 hour and one use.')}
-  sent={L('如果这个 Email 有账户，你会收到重设链接。', 'Jika akaun wujud, anda akan menerima pautan.', 'If this email has an account, you will receive a reset link.')} />;
+export const Forgot = () => <div className="card"><h1 style={{ marginBottom: '.6rem' }}>{L('忘记密码', 'Lupa kata laluan', 'Forgot password')}</h1><AskReset /><p><a href="#/">{L('回到登入', 'Kembali ke log masuk', 'Back to log in')}</a></p></div>;
 
 export function SetPassword({ token, done }: { token: string; done: (u: any) => void }) {
   const [info, setInfo] = useState<any>(null), [err, setErr] = useState<any>(null), [plans] = useGet<any[]>('/public/plans');
@@ -36,8 +36,8 @@ export function SetPassword({ token, done }: { token: string; done: (u: any) => 
         <Field label={L('介绍码（可不填）', 'Kod rujukan (pilihan)', 'Referral code (optional)')}><In v={f.referral_code} set={s('referral_code')} autoCapitalize="characters" /></Field></>}
     </Form></div>;
 }
-export const PlanPick = ({ plans, v, set, noTrial }: { plans: any[] | null; v: string; set: (s: string) => void; noTrial?: boolean }) => <div style={{ margin: '.3rem 0 .8rem' }}>{plans?.filter(p => !(noTrial && p.trial)).map(p => <label className="plan" key={p.code}><input type="radio" name="plan" checked={v === p.code} onChange={() => set(p.code)} /><span className="grow"><b>{planName(p.code)}</b><br /><span className="mute sm">{p.billing === 'monthly' ? L(`每月收费，合约 ${p.months} 个月`, `Bayar bulanan, kontrak ${p.months} bulan`, `Billed monthly, ${p.months}-month contract`) : L(`一次付清，共 ${p.months} 个月`, `Bayar sekali untuk ${p.months} bulan`, `One payment for ${p.months} months`)}</span></span><b className="num">{p.billing === 'monthly' ? <>{rm(p.monthly_sen)}<span className="mute sm">／{L('月', 'bulan', 'month')}</span></> : rm(p.total_sen)}</b></label>)}
-  <small className="mute">{L('价格是每个单位计算。会员享有优惠维修价，维修工钱和材料另计。提前退出不退已付的会员费。', 'Harga setiap unit. Upah dan bahan pembaikan berasingan. Yuran yang dibayar tidak dipulangkan.', 'Priced per unit. Members get our repair rates; labour and materials are billed separately. Fees already paid are not refunded.')}</small></div>;
+export const PlanPick = ({ plans, v, set, noTrial }: { plans: any[] | null; v: string; set: (s: string) => void; noTrial?: boolean }) => <div style={{ margin: '.3rem 0 .8rem' }}>{plans?.filter(p => !(noTrial && p.trial)).map(p => <label className="plan" key={p.code}><input type="radio" name="plan" checked={v === p.code} onChange={() => set(p.code)} /><span className="grow"><b>{planName(p.code)}</b><br /><span className="mute sm">{p.billing === 'monthly' ? L(`每月收费，合约 ${p.months} 个月`, `Bayar bulanan, kontrak ${p.months} bulan`, `Billed monthly, ${p.months}-month contract`) : L(`一次付清 ${p.months} 个月`, `Bayar sekali untuk ${p.months} bulan`, `One payment for ${p.months} months`) + (p.trial ? '' : L(`，平均每月 ${rm(Math.round(p.total_sen / p.months))}`, `, purata ${rm(Math.round(p.total_sen / p.months))} sebulan`, `, ${rm(Math.round(p.total_sen / p.months))} a month on average`))}</span></span><b className="num">{p.billing === 'monthly' ? <>{rm(p.monthly_sen)}<span className="mute sm">／{L('月', 'bulan', 'month')}</span></> : rm(p.total_sen)}</b></label>)}
+  <small className="mute">{L('价格是每个单位计算。会员免上门服务费，维修工钱和材料另计。提前退出不退已付的会员费。', 'Harga setiap unit. Ahli tiada caj servis di tempat. Upah dan bahan pembaikan berasingan. Yuran yang dibayar tidak dipulangkan.', 'Priced per unit. Members pay no on-site service fee; labour and materials are billed separately. Fees already paid are not refunded.')}</small></div>;
 
 export const Pending = ({ me, reload }: any) => <div className="card"><h1>{L('等待审核', 'Menunggu kelulusan', 'Awaiting approval')}</h1><p>{L('注册已完成。管理员批准后就可以使用。', 'Pendaftaran selesai. Boleh digunakan selepas admin meluluskan.', 'You are signed up. You can start once the admin approves your account.')}</p><p className="mute">{me.email}</p><div className="row"><button className="btn" onClick={reload}>{L('查看是否已批准', 'Semak kelulusan', 'Check approval')}</button><button className="link" onClick={() => logout(reload)}>{L('登出', 'Log keluar', 'Log out')}</button></div></div>;
 export const logout = async (reload: () => void) => { await api('POST', '/auth/logout').catch(() => {}); setToken(null); go('/'); reload(); };
@@ -56,5 +56,5 @@ export function Account({ refresh }: { refresh: () => void }) {
     <Field label={L('语言', 'Bahasa', 'Language')}><select value={f.lang} onChange={e => s('lang')(e.target.value)}><option value="zh">中文</option><option value="ms">Bahasa Melayu</option><option value="en">English</option></select></Field>
     {me.role === 'technician' && <><h2>{L('平时的出发地和结束地', 'Lokasi mula dan tamat biasa', 'Usual start and end places')}</h2><PlaceIn label={L('出发地', 'Mula', 'Start')} addr={f.start_address} setAddr={s('start_address')} pos={pos('start')} setPos={setPos('start')} /><PlaceIn label={L('结束地', 'Tamat', 'End')} addr={f.end_address} setAddr={s('end_address')} pos={pos('end')} setPos={setPos('end')} /></>}
   </Form></div><div className="card"><h2>{L('登入', 'Log masuk', 'Sign-in')}</h2>
-    <p><a href="#/forgot" onClick={e => { e.preventDefault(); logout(reload).then(() => go('/forgot')); }}>{L('登出并重设密码', 'Log keluar dan tetap semula kata laluan', 'Log out and reset password')}</a></p><button className="btn" onClick={() => logout(reload)}>{L('登出', 'Log keluar', 'Log out')}</button></div></div></>;
+    <details style={{ marginBottom: '.8rem' }}><summary>{L('要改密码', 'Tukar kata laluan', 'Change password')}</summary><AskReset email={me.email} /></details><button className="btn" onClick={() => logout(reload)}>{L('登出', 'Log keluar', 'Log out')}</button></div></div></>;
 }

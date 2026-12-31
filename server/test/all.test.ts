@@ -32,8 +32,8 @@ test('首位管理员：一次性链接；已有管理员后不能再用', async
 test('验收 1：管理员建立一次性链接 → 屋主填 Email、密码、配套 → 直接可用', async () => {
   await h.call(null, 'POST', '/auth/register', { email: 'x@test.my' }, 401);   // 不开放自行注册
   await h.call(null, 'POST', '/users/invite', { role: 'owner' }, 401);
-  const { link, emailed } = await h.call(A, 'POST', '/users/invite', { role: 'owner', name: 'Owner One' }), tok = h.linkToken(link);
-  eq(emailed, false); eq((await h.call(null, 'POST', '/auth/link', { token: tok })).role, 'owner');
+  const { link } = await h.call(A, 'POST', '/users/invite', { role: 'owner', name: 'Owner One' }), tok = h.linkToken(link);
+  eq((await h.call(null, 'POST', '/auth/link', { token: tok })).role, 'owner');
   const b = { token: tok, email: 'O1@test.my', password: h.PW, name: 'Owner One', phone: '012', lang: 'zh', plan: 'M12' };
   await code(h.call(null, 'POST', '/auth/set-password', { ...b, password: 'short' }, 400), 'password_weak');
   await code(h.call(null, 'POST', '/auth/set-password', { ...b, email: 'boss@test.my' }, 409), 'email_exists');  // 填错不会浪费链接
@@ -46,7 +46,6 @@ test('验收 1：管理员建立一次性链接 → 屋主填 Email、密码、�
 
 test('邀请：重复 Email 被挡；同时两条空白链接互不影响；过期无效；重设密码后旧登入失效', async () => {
   await code(h.call(A, 'POST', '/users/invite', { role: 'owner', email: 'o1@test.my' }, 409), 'email_exists');
-  await code(h.call(A, 'POST', '/users/invite', { role: 'technician', name: 'x' }, 400), 'field_required');
   const l1 = (await h.call(A, 'POST', '/users/invite', { role: 'owner' })).link, l2 = (await h.call(A, 'POST', '/users/invite', { role: 'owner' })).link;
   for (const l of [l1, l2]) await h.call(null, 'POST', '/auth/link', { token: h.linkToken(l) });
   await db()`update email_tokens set expires_at = now() - interval '1 second' where email = '' and used_at is null`;
@@ -89,20 +88,27 @@ test('管理员改服务合约日期：不能重叠，有纪录；屋主不能�
   eq((await db()`select reason from audit_logs where action = 'period_changed'`)[0].reason, '屋主要求');
 });
 
-test('配套：12 个月每月 RM100、6 个月每月 RM130、体验 3 个月共 RM250；改价保留纪录，不影响已开账单', async () => {
+test('配套全部一次付清：12 个月 RM1,200、6 个月 RM780、体验 3 个月 RM250；改价保留纪录，不影响已开账单', async () => {
   const ps = await h.call(null, 'GET', '/public/plans');
-  assert.deepEqual(ps.map((p: any) => [p.code, p.billing, p.monthly_sen, p.total_sen]), [['T3', 'once', 0, 25000], ['M12', 'monthly', 10000, 120000], ['M6', 'monthly', 13000, 78000]]);
+  assert.deepEqual(ps.map((p: any) => [p.code, p.billing, p.monthly_sen, p.total_sen]), [['T3', 'once', 0, 25000], ['M12', 'once', 10000, 120000], ['M6', 'once', 13000, 78000]]);
   const bills = await h.call(O1.tok, 'GET', '/bills');
-  eq(bills.find((b: any) => b.no === U1.bill_no).total_sen, 10000, '12 个月配套第一期只收 RM100'); eq(bills.find((b: any) => b.unit_name === 'U2').total_sen, 25000);
-  await h.call(A, 'PATCH', '/plans/M12', { price_sen: 11000, reason: '测试' });
-  eq((await h.call(O1.tok, 'GET', '/bills')).find((b: any) => b.no === U1.bill_no).total_sen, 10000);
-  await h.call(A, 'PATCH', '/plans/M12', { price_sen: 10000, reason: '还原' });
+  eq(bills.find((b: any) => b.no === U1.bill_no).total_sen, 120000); eq(bills.find((b: any) => b.unit_name === 'U2').total_sen, 25000);
+  await h.call(A, 'PATCH', '/plans/M12', { price_sen: 130000, reason: '测试' });
+  eq((await h.call(O1.tok, 'GET', '/bills')).find((b: any) => b.no === U1.bill_no).total_sen, 120000);
+  await h.call(A, 'PATCH', '/plans/M12', { price_sen: 120000, reason: '还原' });
   await h.call(A, 'PATCH', '/plans/T3', { price_sen: 26000, reason: 'x' }); await h.call(A, 'PATCH', '/plans/T3', { price_sen: 25000, reason: 'x' });
   eq((await h.call(null, 'GET', '/public/plans'))[0].total_sen, 25000); eq((await h.call(A, 'GET', '/price-history')).length, 4);
   await assert.rejects(h.unit(O1.tok, { plan: 'M3' }), /400/); await assert.rejects(h.unit(O1.tok, { plan: 'M1' }), /400/);
 });
 
-test('每月会员费：第一期付款后才生效；之后每月自动开一张；不重复；作废一期只免一个月；退出后停止', async () => {
+test('一次付清：付款后整个期间都是会员，不会再开第二张', async () => {
+  const o = await h.owner('once@test.my', A, 'M12'), u = await h.unit(o.tok), get = async () => (await h.call(o.tok, 'GET', '/units'))[0]; eq((await get()).member, false);
+  await h.pay(o.tok, A, (await get()).periods[0].bills[0].id); await db()`update service_periods set start_date = (start_date - interval '5 months')::date where unit_id = ${u.id}`; await h.core.tx(t => h.units.monthlyBills(t));
+  const x = await get(); eq(x.member, true); eq(x.periods[0].bills.length, 1); eq(x.periods[0].bills[0].total_sen, 120000);
+});
+
+test('每月会员费（目前停用，保留功能）：第一期付款后才生效；之后每月自动开一张；不重复；作废一期只免一个月；退出后停止', async () => {
+  await db()`update plans set billing = 'monthly' where code = 'M6'`;
   const o = await h.owner('monthly@test.my', A, 'M6'), d = await h.today(), run = () => h.core.tx(t => h.units.monthlyBills(t));
   const u = await h.unit(o.tok, { name: 'MM', plan: 'M6', start_date: d }), get = async () => (await h.call(o.tok, 'GET', '/units')).find((x: any) => x.id === u.id);
   await run(); eq((await get()).periods[0].bills.length, 1, '第一期未付款，不会累积账单'); eq((await get()).in_service, false);
@@ -122,6 +128,7 @@ test('每月会员费：第一期付款后才生效；之后每月自动开一�
   // 满 6 期就停止
   const v = await h.unit(o.tok, { name: 'M2', plan: 'M6', start_date: d }), g2 = async () => (await h.call(o.tok, 'GET', '/units')).find((y: any) => y.id === v.id).periods[0];
   await h.pay(o.tok, A, (await g2()).bills[0].id); await db()`update service_periods set start_date = (start_date - interval '9 months')::date, end_date = period_end((start_date - interval '9 months')::date, 6) where id = ${(await g2()).id}`; await run(); eq((await g2()).bills.length, 6);
+  await db()`update plans set billing = 'once' where code = 'M6'`;
 });
 
 test('体验配套：每间单位只可用一次', async () => {
@@ -465,7 +472,7 @@ test('分地区：接受后自动排到该区下一次上门日；满了排下�
   await Promise.all(ts.map(t => h.call(A, 'POST', `/tickets/${t.id}/review`, { action: 'accept' }))); eq(new Set((await db()`select target_date from tickets where unit_id = ${u2.id}`).map(x => x.target_date)).size, 3);
 });
 
-test('非会员加收：没付会员费就加 RM80，付清后恢复会员价；免费再上门不加；整笔归公司，不分给师傅', async () => {
+test('非会员加收：没付会员费就加 RM80，付清后恢复会员价；免费再上门不加；和工钱一样按比例分给师傅', async () => {
   await h.call(A, 'PATCH', '/settings', { non_member_sen: 8000, reason: '测试' });
   const o = await h.owner('member@test.my', A, 'M12'), u = await h.unit(o.tok), get = async () => (await h.call(o.tok, 'GET', '/units'))[0], lab = { labor: [{ price_item_id: item.id, qty: 1 }] };
   eq((await get()).member, false);
@@ -473,7 +480,8 @@ test('非会员加收：没付会员费就加 RM80，付清后恢复会员价；
   const t1 = await h.ticket(o.tok, u.id); eq((await h.call(o.tok, 'GET', '/tickets/' + t1.id)).surcharge_sen, 8000);
   await finish(t1.id, lab); const b1 = await bill(t1.id); eq(b1.total_sen, 16001);
   const full = await h.call(o.tok, 'GET', '/bills/' + b1.id); eq(full.items.find((i: any) => i.kind === 'non_member').amount_sen, 8000);
-  await h.pay(o.tok, A, b1.id); eq((await h.call(A, 'GET', '/finance/payouts')).filter((p: any) => p.bill_no === b1.no).map((p: any) => p.kind + p.amount_sen).join(), 'tech_labor4801');
+  await h.pay(o.tok, A, b1.id); eq((await h.call(A, 'GET', '/finance/payouts')).filter((p: any) => p.bill_no === b1.no).map((p: any) => p.kind + p.amount_sen).join(), 'tech_labor9601');
+  { const w = (await h.call(A, 'GET', '/wages?month=' + (await h.today()).slice(0, 7))).rows.find((x: any) => x.bill_no === b1.no); eq([w.labor_sen, w.visit_sen, w.base_sen, w.share_sen, w.company_sen].join(), '8001,8000,16001,9601,6400'); }
   assert.ok((await h.call(A, 'GET', '/ledger?month=' + (await h.today()).slice(0, 7))).by_category.some((x: any) => x.category === 'non_member'));
   const rt = await h.call(o.tok, 'POST', `/tickets/${t1.id}/warranty`, { description: '又漏', contact_name: 'Ali', contact_phone: '0111', file_ids: [await h.photo(o.tok, 'issue')] }); eq((await h.call(o.tok, 'GET', '/tickets/' + rt.id)).surcharge_sen, 0);
   // 报修时未付，完工前付清 → 会员价

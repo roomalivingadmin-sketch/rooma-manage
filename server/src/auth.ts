@@ -86,7 +86,7 @@ publicAuth.post('/auth/set-password', async c => {
     } else {
       if (r.purpose !== 'invite') throw bad('link_invalid');
       const role: Role = r.payload.role;
-      const mail = r.email || email(b);   // 屋主链接可以不预填 Email，由屋主自己填
+      const mail = r.email || email(b);   // 链接不预填 Email，由对方自己填
       let referredBy: string | null = null, plan: string | null = null;
       if (role === 'owner') {
         plan = str(b, 'plan', { max: 10 });
@@ -154,16 +154,14 @@ users.get('/users', async c => c.json(await db()`
 
 users.post('/users/invite', async c => {
   const b = await body(c), role = oneOf(b, 'role', ['owner', 'technician', 'admin']);
-  const mail = role === 'owner' && !b.email ? '' : email(b), name = str(b, 'name', { max: 100, opt: role === 'owner' });
+  const mail = b.email ? email(b) : '', name = str(b, 'name', { max: 100, opt: true });   // Email 由对方打开链接后自己填
   if (mail && (await db()`select 1 from users where lower(email) = ${mail}`).length) throw conflict('email_exists');
   const link = await tx(async t => {
     const l = await makeLink(t, 'invite', mail, { payload: { role, name }, by: me(c).id });
     await audit(t, c, 'user_invited', 'user', null, null, { email: mail, role, name });
     return l;
   });
-  let emailed = false;
-  if (mail && emailReady()) { try { await send({ to: mail, ...mails.invite(link) }); emailed = true; } catch { /* 显示链接给管理员自行传送 */ } }
-  return c.json({ link, emailed });
+  return c.json({ link });
 });
 
 users.post('/users/:id/status', async c => {

@@ -61,6 +61,7 @@ export function makeApp(base = '') {
   });
 
   app.route('/', publicAuth);
+  app.get('/public/contact', async c => c.json({ phone: await setting(db(), 'company_phone') }));
   app.get('/public/plans', async c => c.json(await db()`select code, months, monthly_sen, total_sen, billing, trial from plans where active order by trial desc, months desc`));
 
   const priv = new Hono();

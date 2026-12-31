@@ -159,15 +159,15 @@ money.post('/bills/:id/payments', need('owner'), async c => {
 
 const CAT: Record<string, string> = { labor: 'repair_labor', special_labor: 'repair_labor', material: 'repair_material', special_material: 'repair_material', no_access: 'no_access', membership: 'membership', late_fee: 'late_fee', non_member: 'non_member' };
 
-/** 到款后算出师傅应得：工钱和空单费按那次上门时的比例；师傅先付的材料全数归还。逾期费不分。 */
+/** 到款后算出师傅应得：工钱、上门服务费和空单费按那次上门时的比例；师傅先付的材料全数归还。逾期费不分。 */
 async function techPayouts(t: Sql, bill: any) {
   if (bill.kind === 'membership') return;
   const [v] = bill.kind === 'repair' ? await t`select * from visits where ticket_id = ${bill.ticket_id} and kind = 'repair' and status = 'approved' order by visited_at desc limit 1` : await t`select * from visits where id = ${bill.visit_id}`;
   if (!v) return;
   const bp: number = v.tech_bp ?? (await t`select share_bp from users where id = ${v.technician_id}`)[0].share_bp;
-  const [{ n }] = await t`select coalesce(sum(amount_sen), 0)::int n from bill_items where bill_id = ${bill.id} and kind in ('labor','special_labor','no_access')`;
+  const [{ n, visit }] = await t`select coalesce(sum(amount_sen) filter (where kind in ('labor','special_labor','no_access','non_member')), 0)::int n, coalesce(sum(amount_sen) filter (where kind = 'non_member'), 0)::int visit from bill_items where bill_id = ${bill.id}`;
   const add = async (kind: string, amount: number, calc: any) => { if (amount > 0) await t`insert into payouts(kind, technician_id, month, bill_id, amount_sen, calc) values (${kind}, ${v.technician_id}, date_trunc('month', ${bill.paid_on}::date)::date, ${bill.id}, ${amount}, ${t.json({ bill: bill.no, ...calc })}) on conflict do nothing`; };
-  await add(bill.kind === 'repair' ? 'tech_labor' : 'tech_no_access', Math.round(n * bp / 10000), { base_sen: n, share_bp: bp, company_sen: n - Math.round(n * bp / 10000) });
+  await add(bill.kind === 'repair' ? 'tech_labor' : 'tech_no_access', Math.round(n * bp / 10000), { base_sen: n, visit_sen: visit, share_bp: bp, company_sen: n - Math.round(n * bp / 10000) });
   if (bill.kind === 'repair') { const [{ m }] = await t`select coalesce(sum(amount_sen), 0)::int m from ticket_items where ticket_id = ${bill.ticket_id} and kind = 'material' and paid_by = 'technician'`; await add('tech_material', m, { base_sen: m, share_bp: 10000 }); }
 }
 
@@ -299,16 +299,19 @@ money.get('/wages', need('admin', 'technician'), async c => {
   const u = me(c), t = db(), m = c.req.query('month') ?? '', who = u.role === 'technician' ? u.id : c.req.query('technician_id');
   if (!/^20\d\d-(0[1-9]|1[0-2])$/.test(m)) throw bad('field_invalid', { field: 'month' });
   if (who && !isUuid(who)) throw bad('field_invalid', { field: 'technician_id' });
+  const fee: number = await setting(t, 'non_member_sen');
   const rows = await t`select v.id, v.kind, v.visited_at, h.name technician_name, k.id ticket_id, k.no ticket_no, k.location, k.is_warranty, x.name unit_name, b.no bill_no, coalesce(b.status, 'none') bill_status, coalesce(v.tech_bp, h.share_bp) share_bp,
       case when v.kind = 'repair' then coalesce((select json_agg(json_build_object('code', i.code, 'name', i.name, 'qty', i.qty, 'amount_sen', i.amount_sen) order by i.id) from (select ti.id, pi.code, ti.name, ti.qty, ti.amount_sen from ticket_items ti left join price_items pi on pi.id = ti.price_item_id where ti.ticket_id = k.id and ti.kind = 'labor') i), '[]') else '[]' end items,
       case when v.kind = 'no_access' then coalesce((select sum(amount_sen)::int from bill_items where bill_id = b.id and kind = 'no_access'), 0)
-        else (select coalesce(sum(amount_sen), 0)::int from ticket_items where ticket_id = k.id and kind = 'labor') + coalesce((select labor_sen from approvals where ticket_id = k.id and kind = 'special_quote' and status = 'approved' order by decided_at desc limit 1), 0) end base_sen,
+        else (select coalesce(sum(amount_sen), 0)::int from ticket_items where ticket_id = k.id and kind = 'labor') + coalesce((select labor_sen from approvals where ticket_id = k.id and kind = 'special_quote' and status = 'approved' order by decided_at desc limit 1), 0) end labor_sen,
+      case when v.kind <> 'repair' then 0 when b.id is not null then coalesce((select sum(amount_sen)::int from bill_items where bill_id = b.id and kind = 'non_member'), 0) when k.member or k.is_warranty then 0 else ${fee}::int end visit_sen,
       case when v.kind = 'repair' then (select coalesce(sum(amount_sen), 0)::int from ticket_items where ticket_id = k.id and kind = 'material' and paid_by = 'technician') else 0 end material_sen,
       (select json_agg(json_build_object('kind', p.kind, 'amount_sen', p.amount_sen, 'status', p.status)) from payouts p where p.bill_id = b.id and p.technician_id = v.technician_id and p.status <> 'void') payouts
     from visits v join users h on h.id = v.technician_id join tickets k on k.id = v.ticket_id join units x on x.id = k.unit_id
       left join bills b on b.status <> 'void' and ((v.kind = 'repair' and b.ticket_id = k.id) or (v.kind = 'no_access' and b.visit_id = v.id))
     where v.status = 'approved' and to_char(v.visited_at at time zone 'Asia/Kuala_Lumpur', 'YYYY-MM') = ${m} ${who ? t`and v.technician_id = ${who}` : t``} order by v.visited_at, v.id`;
-  const out = rows.map(r => {
+  const out = rows.map(x0 => {
+    const r: any = { ...x0, base_sen: x0.labor_sen + x0.visit_sen };
     const pay = (k: string[]) => (r.payouts ?? []).filter((p: any) => k.includes(p.kind)).reduce((a: number, p: any) => a + p.amount_sen, 0), done = !!r.payouts?.length;
     const share_sen = done ? pay(['tech_labor', 'tech_no_access']) : Math.round(r.base_sen * r.share_bp / 10000), material_sen = done ? pay(['tech_material']) : r.material_sen;
     const state = r.is_warranty && !r.base_sen ? 'warranty' : done ? (r.payouts.every((p: any) => p.status === 'paid') ? 'paid' : 'due') : r.bill_status === 'none' ? 'unbilled' : 'waiting_owner';
@@ -317,7 +320,7 @@ money.get('/wages', need('admin', 'technician'), async c => {
   const sum = (k: string, f = (_: any) => true) => out.filter(f).reduce((a, r: any) => a + r[k], 0), total = (f: (r: any) => boolean) => sum('share_sen', f) + sum('material_sen', f);
   // 不分月份：屋主已付款、公司还没付给师傅的总数
   const [{ owed_sen }] = await t`select coalesce(sum(amount_sen), 0)::int owed_sen from payouts where status = 'pending' ${who ? t`and technician_id = ${who}` : t``}`;
-  return c.json({ month: m, share_bp: u.share_bp, owed_sen, rows: out, base_sen: sum('base_sen'), share_sen: sum('share_sen'), company_sen: sum('company_sen'), material_sen: sum('material_sen'), paid_sen: total(r => r.state === 'paid'), due_sen: total(r => r.state === 'due'), waiting_sen: total(r => ['waiting_owner', 'unbilled'].includes(r.state)) });
+  return c.json({ month: m, share_bp: u.share_bp, owed_sen, rows: out, labor_sen: sum('labor_sen'), visit_sen: sum('visit_sen'), base_sen: sum('base_sen'), share_sen: sum('share_sen'), company_sen: sum('company_sen'), material_sen: sum('material_sen'), paid_sen: total(r => r.state === 'paid'), due_sen: total(r => r.state === 'due'), waiting_sen: total(r => ['waiting_owner', 'unbilled'].includes(r.state)) });
 });
 /** 一次付给同一位师傅多笔 */
 money.post('/finance/payouts/pay', async c => {
