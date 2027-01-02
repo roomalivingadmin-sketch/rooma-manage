@@ -508,7 +508,7 @@ test('退房检查：RM35、每项都要检查、管理员补价、屋主选择�
   await book({}, 404, O2.tok); await book({}, 403, T1.tok); await book({ ready_from: '' }, 400);
   const ins = await book(); await code(book({}, 409), 'inspection_open');
   await h.call(A, 'PATCH', '/settings', { inspection_sen: 5000, reason: '改价' });   // 已预约的照旧价
-  await h.call(A, 'POST', `/tickets/${ins.id}/review`, { action: 'accept' }); const planned = (await h.call(o.tok, 'GET', '/tickets/' + ins.id)); assert.ok(planned.target_date >= later); eq(planned.surcharge_sen, 0); eq(planned.labor_sen, 3500);
+  await h.call(A, 'POST', `/tickets/${ins.id}/review`, { action: 'accept' }); const planned = (await h.call(o.tok, 'GET', '/tickets/' + ins.id)); assert.ok(planned.target_date >= later); eq(planned.surcharge_sen, 8000, '非会员另收'); eq(planned.labor_sen, 3500);
   await h.call(A, 'PATCH', '/settings', { inspection_sen: 3500, reason: '还原' });
   const cur = (await h.call(A, 'GET', `/itineraries?date=${d}&technician_id=${T1.id}`))[0]?.stops.filter((x: any) => x.current).map((x: any) => x.ticket_id) ?? [];
   await h.call(A, 'PUT', '/itineraries', { date: d, technician_id: T1.id, ticket_ids: [...cur, ins.id] }); await h.call(T1.tok, 'POST', `/tickets/${ins.id}/start`);
@@ -524,9 +524,9 @@ test('退房检查：RM35、每项都要检查、管理员补价、屋主选择�
   await done(); eq((await h.call(o.tok, 'GET', '/tickets/' + ins.id)).inspection.rows.length, 0, '核对前屋主看不到');
   await code(h.call(A, 'POST', `/tickets/${ins.id}/verify`, { approve: true }, 409), 'inspection_price_missing');
   await put(rows.map((r: any) => (r.item === 'paint' ? { ...r, labor_sen: 12000 } : r)), 200, A); eq((await h.call(A, 'GET', '/tickets/' + ins.id)).status, 'pending_review');
-  const v = await h.call(A, 'POST', `/tickets/${ins.id}/verify`, { approve: true }), bill = (await h.call(o.tok, 'GET', '/bills')).find((b: any) => b.no === v.bill_no); eq(bill.total_sen, 3500);
-  await h.pay(o.tok, A, bill.id); eq((await h.call(A, 'GET', '/finance/payouts')).filter((p: any) => p.bill_no === bill.no).map((p: any) => p.amount_sen).join(), '2100');
-  { const w = (await h.call(A, 'GET', '/wages?month=' + d.slice(0, 7))).rows.find((r: any) => r.ticket_id === ins.id); eq([w.labor_sen, w.visit_sen, w.share_sen, w.items[0].name].join(), '3500,0,2100,退房检查'); }
+  const v = await h.call(A, 'POST', `/tickets/${ins.id}/verify`, { approve: true }), bill = (await h.call(o.tok, 'GET', '/bills')).find((b: any) => b.no === v.bill_no); eq(bill.total_sen, 11500);
+  await h.pay(o.tok, A, bill.id); eq((await h.call(A, 'GET', '/finance/payouts')).filter((p: any) => p.bill_no === bill.no).map((p: any) => p.amount_sen).join(), '6900');
+  { const w = (await h.call(A, 'GET', '/wages?month=' + d.slice(0, 7))).rows.find((r: any) => r.ticket_id === ins.id); eq([w.labor_sen, w.visit_sen, w.share_sen, w.items[0].name].join(), '3500,8000,6900,退房检查'); }
   eq((await h.call(o.tok, 'GET', '/dashboard')).reports, 1); eq((await h.call(A, 'GET', '/dashboard')).reports, 1);
   // 屋主只修第 2、3 项
   x = await h.call(o.tok, 'GET', '/tickets/' + ins.id); eq(x.warranty, null); eq(x.inspection.surcharge_sen, 8000); const bad = x.inspection.rows.filter((r: any) => r.result === 'bad'), dec = (ids: string[], s = 200, tok = o.tok) => h.call(tok, 'POST', `/tickets/${ins.id}/inspection/decide`, { item_ids: ids }, s);
@@ -545,9 +545,10 @@ test('退房检查：RM35、每项都要检查、管理员补价、屋主选择�
   eq((await h.call(A, 'POST', '/bills', { kind: 'repair', ticket_id: rep.id })).total_sen, 8001 + 12000 + 1200 + 8000);
   x = await h.call(o.tok, 'GET', '/tickets/' + ins.id); eq([x.inspection.fixed, x.inspection.skipped, x.inspection.ready].join(), 'true,1,false');
   // 全部正常 → 直接可以进新租客
+  await h.pay(o.tok, A, (await h.call(o.tok, 'GET', '/units'))[0].periods[0].bills[0].id);
   const i2 = await book({ ready_from: d }); await h.call(A, 'PUT', '/itineraries', { date: d, technician_id: T1.id, ticket_ids: [...cur, ins.id, rep.id, i2.id] }); await h.call(T1.tok, 'POST', `/tickets/${i2.id}/start`);
   await h.call(T1.tok, 'PUT', `/tickets/${i2.id}/inspection`, { rows: checks.map(k => ({ item: k, result: 'ok' })) }); await h.call(T1.tok, 'POST', `/tickets/${i2.id}/submit`, { kind: 'repair', note: '好', file_ids: [await h.photo(T1.tok, 'work')] }); await h.call(A, 'POST', `/tickets/${i2.id}/verify`, { approve: true });
-  eq((await h.call(o.tok, 'GET', '/tickets/' + i2.id)).inspection.ready, true); await h.call(A, 'PATCH', '/settings', { non_member_sen: 0, reason: '测试完' });
+  eq((await h.call(o.tok, 'GET', '/tickets/' + i2.id)).inspection.ready, true); eq((await h.call(o.tok, 'GET', '/tickets/' + i2.id)).bills[0].total_sen, 3500, '会员只付 RM35'); await h.call(A, 'PATCH', '/settings', { non_member_sen: 0, reason: '测试完' });
 });
 
 test('视频：直接上传、核对内容、只有本人和有关的人可以看；假视频和太大的不收', async () => {

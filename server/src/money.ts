@@ -94,7 +94,7 @@ export async function billRepair(t: Sql, c: Context, ticketId: string, dueOn: st
   if (k.quote) for (const [q, s] of [['special_labor', k.quote.labor_sen], ['special_material', k.quote.material_sen]] as const)
     if (s > 0) lines.push({ kind: q, description: k.quote.description, qty: 1, unit_sen: s, amount_sen: s });
   if (!lines.length) throw conflict('nothing_to_bill');
-  if (!x.member && !x.is_warranty && x.job === 'repair') { const fee: number = await setting(t, 'non_member_sen'); if (fee > 0) lines.push({ kind: 'non_member', description: '上门服务费', qty: 1, unit_sen: fee, amount_sen: fee, calc: { en: 'On-site service fee', ms: 'Caj servis di tempat' } }); }
+  if (!x.member && !x.is_warranty) { const fee: number = await setting(t, 'non_member_sen'); if (fee > 0) lines.push({ kind: 'non_member', description: '上门服务费', qty: 1, unit_sen: fee, amount_sen: fee, calc: { en: 'On-site service fee', ms: 'Caj servis di tempat' } }); }
   const due = dueOn ?? (await t`select today() + ${await setting(t, 'bill_due_days')}::int d`)[0].d;
   if (due < await today(t)) throw bad('field_invalid', { field: 'due_date' });
   const total = lines.reduce((a, l) => a + l.amount_sen, 0);
@@ -301,7 +301,7 @@ money.get('/wages', need('admin', 'technician'), async c => {
       case when v.kind = 'repair' then coalesce((select json_agg(json_build_object('code', i.code, 'name', i.name, 'qty', i.qty, 'amount_sen', i.amount_sen) order by i.id) from (select ti.id, pi.code, ti.name, ti.qty, ti.amount_sen from ticket_items ti left join price_items pi on pi.id = ti.price_item_id where ti.ticket_id = k.id and ti.kind = 'labor') i), '[]') else '[]' end items,
       case when v.kind = 'no_access' then coalesce((select sum(amount_sen)::int from bill_items where bill_id = b.id and kind = 'no_access'), 0)
         else k.fee_sen + (select coalesce(sum(amount_sen), 0)::int from ticket_items where ticket_id = k.id and kind = 'labor') + coalesce((select labor_sen from approvals where ticket_id = k.id and kind = 'special_quote' and status = 'approved' order by decided_at desc limit 1), 0) end labor_sen,
-      case when v.kind <> 'repair' then 0 when b.id is not null then coalesce((select sum(amount_sen)::int from bill_items where bill_id = b.id and kind = 'non_member'), 0) when k.member or k.is_warranty or k.job = 'inspection' then 0 else ${fee}::int end visit_sen,
+      case when v.kind <> 'repair' then 0 when b.id is not null then coalesce((select sum(amount_sen)::int from bill_items where bill_id = b.id and kind = 'non_member'), 0) when k.member or k.is_warranty then 0 else ${fee}::int end visit_sen,
       case when v.kind = 'repair' then (select coalesce(sum(amount_sen), 0)::int from ticket_items where ticket_id = k.id and kind = 'material' and paid_by = 'technician') else 0 end material_sen,
       (select json_agg(json_build_object('kind', p.kind, 'amount_sen', p.amount_sen, 'status', p.status)) from payouts p where p.bill_id = b.id and p.technician_id = v.technician_id and p.status <> 'void') payouts
     from visits v join users h on h.id = v.technician_id join tickets k on k.id = v.ticket_id join units x on x.id = k.unit_id

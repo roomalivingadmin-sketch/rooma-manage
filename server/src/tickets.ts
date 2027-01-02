@@ -93,7 +93,7 @@ tickets.get('/tickets/:id', async c => {
     if (!techCanEnter(x)) { delete o.contact_name; delete o.contact_phone; o.has_access = false; }
   }
   if (u.role === 'owner') { delete o.technician_phone; delete o.prep_note; }
-  o.wait_min = await setting(t, 'no_access_wait_min'); o.no_access_sen = await setting(t, 'no_access_sen'); o.surcharge_sen = x.member || x.is_warranty || x.job === 'inspection' ? 0 : await setting(t, 'non_member_sen'); o.warranty_days = await setting(t, 'warranty_days');
+  o.wait_min = await setting(t, 'no_access_wait_min'); o.no_access_sen = await setting(t, 'no_access_sen'); o.surcharge_sen = x.member || x.is_warranty ? 0 : await setting(t, 'non_member_sen'); o.warranty_days = await setting(t, 'warranty_days');
   o.can_view_access = o.has_access && (u.role === 'admin' || u.role === 'technician');
   o.items = k.items; o.labor_sen = k.labor; o.material_sen = k.material; o.consent_ok = k.consentOk;
   o.approvals = await t`select a.*, d.name decided_by_name from approvals a left join users d on d.id = a.decided_by where a.ticket_id = ${id} order by a.requested_at desc`;
