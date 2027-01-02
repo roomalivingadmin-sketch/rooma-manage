@@ -77,7 +77,8 @@ export async function attach(t: Sql, u: User, ids: string[], kind: string, to: {
 async function visible(c: Context) {
   const u = me(c);
   const [f] = await db()`select f.*, t.owner_id ticket_owner, t.technician_id, b.owner_id bill_owner, exists(select 1 from announcements a where a.id = f.announcement_id and a.active and (a.expires_on is null or a.expires_on >= today())) news,
-      exists(select 1 from visits v where v.ticket_id = f.ticket_id and v.technician_id = ${u.id}) visited
+      exists(select 1 from visits v where v.ticket_id = f.ticket_id and v.technician_id = ${u.id})
+        or exists(select 1 from tickets r join inspection_items i on i.ticket_id = r.inspection_id where r.technician_id = ${u.id} and i.ticket_id = f.ticket_id and i.agreed and f.id = any(i.file_ids)) visited
     from files f left join tickets t on t.id = f.ticket_id left join payments p on p.id = f.payment_id left join bills b on b.id = p.bill_id where f.id = ${pid(c)}`;
   if (!f) throw notFound();
   const ok = u.role === 'admin' ||

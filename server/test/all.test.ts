@@ -501,6 +501,55 @@ test('非会员加收：没付会员费就加 RM80，付清后恢复会员价；
   await db()`update bills set status = 'paid' where id = ${mb.id}`; await h.call(A, 'PATCH', '/settings', { non_member_sen: 0, reason: '测试完' });
 });
 
+test('退房检查：RM35、每项都要检查、管理员补价、屋主选择要修的、自动开维修单、不能超过同意的钱、修好才算可以进新租客', async () => {
+  await h.call(A, 'PATCH', '/settings', { non_member_sen: 8000, reason: '测试' });
+  const o = await h.owner('moveout@test.my', A, 'M12'), zs = (await h.call(A, 'GET', '/service-info')), u = await h.unit(o.tok, { zone_id: zs.zones[3].id }); eq(zs.inspection_sen, 3500);
+  const d = await h.today(), later = (await db()`select (today() + 20)::text d`)[0].d, book = (x: any = {}, s = 200, tok = o.tok) => h.call(tok, 'POST', '/inspections', { unit_id: u.id, ready_from: later, contact_name: '管理处', contact_phone: '0111', ...x }, s);
+  await book({}, 404, O2.tok); await book({}, 403, T1.tok); await book({ ready_from: '' }, 400);
+  const ins = await book(); await code(book({}, 409), 'inspection_open');
+  await h.call(A, 'PATCH', '/settings', { inspection_sen: 5000, reason: '改价' });   // 已预约的照旧价
+  await h.call(A, 'POST', `/tickets/${ins.id}/review`, { action: 'accept' }); const planned = (await h.call(o.tok, 'GET', '/tickets/' + ins.id)); assert.ok(planned.target_date >= later); eq(planned.surcharge_sen, 0); eq(planned.labor_sen, 3500);
+  await h.call(A, 'PATCH', '/settings', { inspection_sen: 3500, reason: '还原' });
+  const cur = (await h.call(A, 'GET', `/itineraries?date=${d}&technician_id=${T1.id}`))[0]?.stops.filter((x: any) => x.current).map((x: any) => x.ticket_id) ?? [];
+  await h.call(A, 'PUT', '/itineraries', { date: d, technician_id: T1.id, ticket_ids: [...cur, ins.id] }); await h.call(T1.tok, 'POST', `/tickets/${ins.id}/start`);
+  const put = (rows: any[], s = 200, tok = T1.tok) => h.call(tok, 'PUT', `/tickets/${ins.id}/inspection`, { rows }, s), done = async (s = 200) => h.call(T1.tok, 'POST', `/tickets/${ins.id}/submit`, { kind: 'repair', note: '检查完', file_ids: [await h.photo(T1.tok, 'work')] }, s);
+  const checks: string[] = (await h.call(T1.tok, 'GET', '/tickets/' + ins.id)).inspection.checks, f = { result: 'bad', qty: 1, material_sen: 0 };
+  await put([{ item: 'power', result: 'ok' }]); const inc = await done(409); eq(inc.error, 'inspection_incomplete'); eq(inc.left, checks.length - 1);
+  await code(put([{ item: 'power', ...f, place: '客厅', note: '插座松' }], 400), 'photo_required'); await put([{ item: 'x', result: 'ok' }], 400); await put([{ item: 'power', result: 'ok' }], 404, T2.tok); await put([], 403, o.tok);
+  const pic = await h.photo(T1.tok, 'work'), pic2 = await h.photo(T1.tok, 'work'), other = await h.photo(T2.tok, 'work');
+  await code(put([{ item: 'power', ...f, place: 'a', note: 'b', file_ids: [other] }], 400), 'file_not_usable');
+  const rows = [{ item: 'power', ...f, place: '客厅', note: '插座松', qty: 2, price_item_id: item.id, labor_sen: 1, file_ids: [pic] }, { item: 'power', ...f, place: '主人房', note: '开关坏', price_item_id: item.id, material_sen: 1500, material_name: '开关', file_ids: [pic] },
+    { item: 'paint', ...f, place: '主人房', note: '墙面发黑', labor_sen: 99999, file_ids: [pic2] }, ...checks.filter(k => !['power', 'paint'].includes(k)).map(k => ({ item: k, result: k === 'heater' ? 'na' : 'ok' }))];
+  await put(rows); let x = await h.call(T1.tok, 'GET', '/tickets/' + ins.id); eq(x.inspection.rows[0].labor_sen, 16002, '照价目表算'); eq(x.inspection.rows[2].labor_sen, 0, '师傅不能自己定价');
+  await done(); eq((await h.call(o.tok, 'GET', '/tickets/' + ins.id)).inspection.rows.length, 0, '核对前屋主看不到');
+  await code(h.call(A, 'POST', `/tickets/${ins.id}/verify`, { approve: true }, 409), 'inspection_price_missing');
+  await put(rows.map((r: any) => (r.item === 'paint' ? { ...r, labor_sen: 12000 } : r)), 200, A); eq((await h.call(A, 'GET', '/tickets/' + ins.id)).status, 'pending_review');
+  const v = await h.call(A, 'POST', `/tickets/${ins.id}/verify`, { approve: true }), bill = (await h.call(o.tok, 'GET', '/bills')).find((b: any) => b.no === v.bill_no); eq(bill.total_sen, 3500);
+  await h.pay(o.tok, A, bill.id); eq((await h.call(A, 'GET', '/finance/payouts')).filter((p: any) => p.bill_no === bill.no).map((p: any) => p.amount_sen).join(), '2100');
+  { const w = (await h.call(A, 'GET', '/wages?month=' + d.slice(0, 7))).rows.find((r: any) => r.ticket_id === ins.id); eq([w.labor_sen, w.visit_sen, w.share_sen, w.items[0].name].join(), '3500,0,2100,退房检查'); }
+  eq((await h.call(o.tok, 'GET', '/dashboard')).reports, 1); eq((await h.call(A, 'GET', '/dashboard')).reports, 1);
+  // 屋主只修第 2、3 项
+  x = await h.call(o.tok, 'GET', '/tickets/' + ins.id); eq(x.warranty, null); eq(x.inspection.surcharge_sen, 8000); const bad = x.inspection.rows.filter((r: any) => r.result === 'bad'), dec = (ids: string[], s = 200, tok = o.tok) => h.call(tok, 'POST', `/tickets/${ins.id}/inspection/decide`, { item_ids: ids }, s);
+  await dec([bad[0].id], 404, O2.tok); await dec([bad[0].id], 403, A); await dec([x.inspection.rows.find((r: any) => r.result === 'ok').id], 400);
+  const rep = await dec([bad[1].id, bad[2].id]); await dec([bad[1].id], 409);
+  const k = await h.call(A, 'GET', '/tickets/' + rep.id); eq([k.status, k.labor_sen, k.material_sen, k.consent_ok, k.inspection.from.id].join(), ['to_schedule', 20001, 1500, true, ins.id].join()); assert.ok(k.target_date >= later);
+  // 维修单带上检查照片；换另一位师傅去修也看得到，但只看到同意要修的
+  eq(k.files.filter((f: any) => f.kind === 'issue').map((f: any) => f.id).sort().join(), [pic, pic2].sort().join());
+  await h.call(T2.tok, 'GET', '/files/' + pic2, undefined, 404); await h.call(A, 'PUT', '/itineraries', { date: later, technician_id: T2.id, ticket_ids: [rep.id] }); await h.call(T2.tok, 'GET', '/files/' + pic2);
+  eq((await h.call(T2.tok, 'GET', '/dashboard')).jobs.find((j: any) => j.id === rep.id).photos.length, 2); await h.call(A, 'PUT', '/itineraries', { date: later, technician_id: T2.id, ticket_ids: [] }); await h.call(T2.tok, 'GET', '/files/' + pic2, undefined, 404);
+  await h.call(A, 'POST', `/tickets/${rep.id}/quote`, { description: 'x', labor_sen: 1, material_sen: 0 }, 409);
+  await h.call(A, 'PUT', '/itineraries', { date: d, technician_id: T1.id, ticket_ids: [...cur, ins.id, rep.id] }); await h.call(T1.tok, 'POST', `/tickets/${rep.id}/start`);
+  const its = (qty: number, sen: number, s = 200) => h.call(T1.tok, 'PUT', `/tickets/${rep.id}/items`, { labor: [{ price_item_id: item.id, qty }], materials: [{ name: '开关', qty: 1, unit_sen: sen }] }, s);
+  await code(its(2, 1500, 409), 'over_agreed'); eq((await its(1, 1600)).consent_ok, false, '材料比报告贵要再问'); eq((await its(1, 1200)).consent_ok, true);
+  await h.call(T1.tok, 'POST', `/tickets/${rep.id}/submit`, { kind: 'repair', note: '修好', file_ids: [await h.photo(T1.tok, 'work')] }); await h.call(A, 'POST', `/tickets/${rep.id}/verify`, { approve: true });
+  eq((await h.call(A, 'POST', '/bills', { kind: 'repair', ticket_id: rep.id })).total_sen, 8001 + 12000 + 1200 + 8000);
+  x = await h.call(o.tok, 'GET', '/tickets/' + ins.id); eq([x.inspection.fixed, x.inspection.skipped, x.inspection.ready].join(), 'true,1,false');
+  // 全部正常 → 直接可以进新租客
+  const i2 = await book({ ready_from: d }); await h.call(A, 'PUT', '/itineraries', { date: d, technician_id: T1.id, ticket_ids: [...cur, ins.id, rep.id, i2.id] }); await h.call(T1.tok, 'POST', `/tickets/${i2.id}/start`);
+  await h.call(T1.tok, 'PUT', `/tickets/${i2.id}/inspection`, { rows: checks.map(k => ({ item: k, result: 'ok' })) }); await h.call(T1.tok, 'POST', `/tickets/${i2.id}/submit`, { kind: 'repair', note: '好', file_ids: [await h.photo(T1.tok, 'work')] }); await h.call(A, 'POST', `/tickets/${i2.id}/verify`, { approve: true });
+  eq((await h.call(o.tok, 'GET', '/tickets/' + i2.id)).inspection.ready, true); await h.call(A, 'PATCH', '/settings', { non_member_sen: 0, reason: '测试完' });
+});
+
 test('视频：直接上传、核对内容、只有本人和有关的人可以看；假视频和太大的不收', async () => {
   const mp4 = new Uint8Array([0, 0, 0, 24, ...new TextEncoder().encode('ftypisom....video')]), key = async (id: string) => (await db()`select key from pending_uploads where id = ${id}`)[0].key;
   const up = async (tok: string, kind: string, d: Uint8Array, s = 200) => { const p = await h.call(tok, 'POST', '/files/video', { kind, size: d.length }), k = await key(p.id); eq(p.url, 'mem:' + k); await h.stores.main.put(k, d); return { k, r: await h.call(tok, 'POST', '/files/video/finish', { id: p.id }, s) }; };

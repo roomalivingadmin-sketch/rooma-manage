@@ -1,6 +1,6 @@
 import { useRef, useState } from 'react';
 import type { ReactNode } from 'react';
-import { Act, L, Load, dmy, rm, saveBlob, today, useGet, useMe } from './lib.tsx';
+import { loc, Act, L, Load, dmy, rm, saveBlob, today, useGet, useMe } from './lib.tsx';
 
 // 正式英文单据：版面和 ROOMA LIVING 租客系统的收据、屋主月结单一致。永远白底，不跟暗色画面。
 const KIND: Record<string, string> = { membership: 'Membership', labor: 'Labour', material: 'Material', special_labor: 'Labour (quoted)', special_material: 'Material (quoted)', no_access: 'Call-out fee', late_fee: 'Late fee', non_member: 'On-site service fee', repair: 'Repair' };
@@ -42,7 +42,7 @@ export function BillDoc({ id, pay }: { id: string; pay: string | null }) {
     <Info rows={[['Received from', b.owner_name], ['Unit', b.unit_name], ['Date received', dmy(b.paid_on ?? p.paid_on)], ['Payment for invoice', b.no], ['Job no.', b.ticket_no], ['Transfer reference', p.reference]]} />{items}{total('TOTAL RECEIVED', p.amount_sen)}<div className="w keep"><b>Amount in words:</b> {inWords(p.amount_sen)}</div><div className={'stamp keep' + (p.status === 'approved' ? '' : ' bad')}>{p.status === 'approved' ? 'PAYMENT VERIFIED' : 'CANCELLED'}</div></Sheet></>;
   const paid = b.status === 'paid';
   return <>{back}<Sheet name={`ROOMA-Invoice-${b.no}`} co={co} title="INVOICE" noLabel="Invoice No." no={b.no} foot={<>This is a computer-generated invoice and requires no signature.<br />For any query, please quote the invoice number above.</>}>
-    <Info rows={[['Bill to', b.owner_name], ['Unit', `${b.unit_name}, ${b.address}`], ['Invoice date', dmy(b.issue_date)], ['Due date', dmy(b.due_date)], ['Job no.', b.ticket_no && `${b.ticket_no} (${b.location})`]]} />{items}{total(paid ? 'TOTAL PAID' : 'TOTAL DUE', b.total_sen)}
+    <Info rows={[['Bill to', b.owner_name], ['Unit', `${b.unit_name}, ${b.address}`], ['Invoice date', dmy(b.issue_date)], ['Due date', dmy(b.due_date)], ['Job no.', b.ticket_no && `${b.ticket_no} (${loc(b.location, true)})`]]} />{items}{total(paid ? 'TOTAL PAID' : 'TOTAL DUE', b.total_sen)}
     {b.status === 'void' ? <div className="stamp bad keep">VOID</div> : paid ? <div className="stamp keep">PAID {dmy(b.paid_on)}</div> : <div className="w keep"><b>Please transfer to:</b><br /><span className="wrap">{co.bank_details || 'Please contact ROOMA for bank details.'}</span><br />Use {b.no} as the transfer reference, then upload the receipt in ROOMA MANAGE.</div>}</Sheet></>;
 }
 
@@ -59,5 +59,5 @@ export function StatementDoc({ r }: { r: any }) {
       <tr className="fin"><td colSpan={2}>Total charges this month</td><td className="r">{rm(total)}</td></tr>
       <G t="Payments received this month" />{r.payments.length ? r.payments.map((p: any) => <tr key={p.receipt_no}><td>{p.unit_name} · {KIND[p.kind]}<br /><small>{p.receipt_no} · for {p.bill_no}</small></td><td>{dmy(p.paid_on)}</td><td className="r">{rm(p.amount_sen)}</td></tr>) : <N t="No payments received this month" />}<S t="Payments total" n={r.paid_total_sen} /></tbody></table>
     <div className="side keep"><h3>Summary</h3><div className="sg"><div><small>Repairs reported</small><b>{r.submitted}</b></div><div><small>Repairs completed</small><b>{r.completed}</b></div><div><small>Payments received</small><b>{rm(r.paid_total_sen)}</b></div><div><small>Outstanding as of {dmy(today())}</small><b>{rm(r.outstanding_sen)}</b></div></div></div>
-    {r.tickets.length > 0 && <table className="rtb"><tbody><tr className="gh"><th>Job</th><th>Dates</th><th>Status</th></tr>{r.tickets.map((t: any) => <tr key={t.id}><td>{t.unit_name} · {t.location}<br /><small>{t.no}{t.is_warranty && ' · Warranty visit'}</small></td><td><small>Reported {dmy(t.created_at)}{t.completed_at && <><br />Completed {dmy(t.completed_at)}</>}</small></td><td>{TST[t.status]}</td></tr>)}</tbody></table>}</Sheet>;
+    {r.tickets.length > 0 && <table className="rtb"><tbody><tr className="gh"><th>Job</th><th>Dates</th><th>Status</th></tr>{r.tickets.map((t: any) => <tr key={t.id}><td>{t.unit_name} · {loc(t.location, true)}<br /><small>{t.no}{t.is_warranty && ' · Warranty visit'}</small></td><td><small>Reported {dmy(t.created_at)}{t.completed_at && <><br />Completed {dmy(t.completed_at)}</>}</small></td><td>{TST[t.status]}</td></tr>)}</tbody></table>}</Sheet>;
 }

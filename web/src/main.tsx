@@ -11,6 +11,7 @@ import { BillList, BillPage, Report } from './bills.tsx';
 import { Dispatch, MyDay } from './dispatch.tsx';
 import { BillDoc } from './docs.tsx';
 import { Bank, NewsPage, Reminders } from './office.tsx';
+import { NewInspection } from './inspect.tsx';
 import { Wages, Zones, Audit, Backups, Finance, Prices, Users } from './admin.tsx';
 
 const NAV = (role: string): [string, string][] => role === 'owner' ? [
@@ -43,7 +44,7 @@ function App() {
   if (view) return <Ctx.Provider value={ctx}><div className="authtop">{pick}</div><div className="auth"><div className="authlogo"><img src="./logo.png" alt="ROOMA" /><p>{L('维修管理系统', 'Sistem Pembaikan', 'Repair Management')}</p></div>{view}</div></Ctx.Provider>;
 
   const role = me.role, nav = NAV(role), a = role === 'admin', o = role === 'owner', t = role === 'technician';
-  const body = !page ? <Home /> : page === 'tickets' ? (id === 'new' && !t ? <NewTicket unit={q.get('unit')} root={q.get('warranty')} /> : id ? <TicketPage id={id} key={id} /> : <TicketList init={q.get('s')} />)
+  const body = !page ? <Home /> : page === 'tickets' ? (id === 'inspect' && !t ? <NewInspection unit={q.get('unit')} /> : id === 'new' && !t ? <NewTicket unit={q.get('unit')} root={q.get('warranty')} /> : id ? <TicketPage id={id} key={id} /> : <TicketList init={q.get('s')} />)
     : page === 'account' ? <Account refresh={() => tick(n => n + 1)} />
     : page === 'day' && t ? <MyDay /> : page === 'dispatch' && a ? <Dispatch />
     : page === 'units' && !t ? (id === 'new' ? <NewUnit /> : <Units />) : page === 'bills' && !t ? (id ? <BillPage id={id} key={id} /> : <BillList init={q.get('s')} />)

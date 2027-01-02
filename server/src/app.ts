@@ -4,6 +4,7 @@ import { account, authenticate, publicAuth, users } from './auth.ts';
 import { files } from './files.ts';
 import { units } from './units.ts';
 import { autoDispatch, tickets } from './tickets.ts';
+import { inspect } from './inspect.ts';
 import { mediaCheck } from './storage.ts';
 import { daily, money } from './money.ts';
 import { admin } from './admin.ts';
@@ -67,7 +68,7 @@ export function makeApp(base = '') {
   const priv = new Hono();
   priv.use('*', authenticate as any);
   priv.use('*', async (_c, next) => { try { await daily(); } catch (e) { console.error('daily job failed', (e as Error).message); } await next(); });
-  for (const r of [account, users, files, units, tickets, money, admin, office, zones]) priv.route('/', r);
+  for (const r of [account, users, files, units, tickets, money, admin, office, zones, inspect]) priv.route('/', r);
   app.route('/', priv);
   return app;
 }

@@ -82,35 +82,32 @@ export async function billNoAccess(t: Sql, c: Context, visitId: string) {
   return { id: bill.id, no: bill.no, total_sen: fee };
 }
 
+/** 维修或退房检查账单：核对通过后才可开 */
+export async function billRepair(t: Sql, c: Context, ticketId: string, dueOn: string | null = null) {
+  const lines: { kind: string; description: string; qty: number; unit_sen: number; amount_sen: number; calc?: any }[] = [];
+  const [x] = await t`select * from tickets where id = ${ticketId} for update`;
+  if (!x) throw notFound();
+  if (x.status !== 'completed') throw conflict('not_verified');
+  const k = await costs(t, x.id);
+  if (!k.consentOk) throw conflict('material_consent_required', { material_sen: k.material });
+  for (const i of k.items) if (i.amount_sen > 0) lines.push({ kind: i.kind, description: i.name, qty: i.qty, unit_sen: i.unit_sen, amount_sen: i.amount_sen, ...(i.name_ms || i.name_en ? { calc: { ms: i.name_ms, en: i.name_en } } : {}) });
+  if (k.quote) for (const [q, s] of [['special_labor', k.quote.labor_sen], ['special_material', k.quote.material_sen]] as const)
+    if (s > 0) lines.push({ kind: q, description: k.quote.description, qty: 1, unit_sen: s, amount_sen: s });
+  if (!lines.length) throw conflict('nothing_to_bill');
+  if (!x.member && !x.is_warranty && x.job === 'repair') { const fee: number = await setting(t, 'non_member_sen'); if (fee > 0) lines.push({ kind: 'non_member', description: '上门服务费', qty: 1, unit_sen: fee, amount_sen: fee, calc: { en: 'On-site service fee', ms: 'Caj servis di tempat' } }); }
+  const due = dueOn ?? (await t`select today() + ${await setting(t, 'bill_due_days')}::int d`)[0].d;
+  if (due < await today(t)) throw bad('field_invalid', { field: 'due_date' });
+  const total = lines.reduce((a, l) => a + l.amount_sen, 0);
+  const [bill] = await t`insert into bills ${t({ owner_id: x.owner_id, unit_id: x.unit_id, kind: 'repair', ticket_id: x.id, due_date: due, total_sen: total, created_by: me(c).id })} returning *`;
+  for (const l of lines) await t`insert into bill_items ${t({ ...l, calc: l.calc ? t.json(l.calc) : null, bill_id: bill.id })}`;
+  await t`update tickets set status = 'awaiting_payment' where id = ${x.id}`;
+  await audit(t, c, 'bill_created', 'bill', bill.id, null, { no: bill.no, ticket: x.no, total_sen: total, due_date: due, lines });
+  return { id: bill.id as string, no: bill.no as string, total_sen: total };
+}
 money.post('/bills', need('admin'), async c => {
-  const b = await body(c), u = me(c);
-  return c.json(await tx(async t => {
-    const kind = oneOf(b, 'kind', ['repair', 'no_access']);
-    const lines: { kind: string; description: string; qty: number; unit_sen: number; amount_sen: number; calc?: any }[] = [];
-    let ref: any, link: any;
-    if (kind === 'repair') {
-      const [x] = await t`select * from tickets where id = ${uuid(b, 'ticket_id')} for update`;
-      if (!x) throw notFound();
-      if (x.status !== 'completed') throw conflict('not_verified');
-      const k = await costs(t, x.id);
-      if (!k.consentOk) throw conflict('material_consent_required', { material_sen: k.material });
-      for (const i of k.items) if (i.amount_sen > 0) lines.push({ kind: i.kind, description: i.name, qty: i.qty, unit_sen: i.unit_sen, amount_sen: i.amount_sen, ...(i.name_ms || i.name_en ? { calc: { ms: i.name_ms, en: i.name_en } } : {}) });
-      if (k.quote) for (const [q, s] of [['special_labor', k.quote.labor_sen], ['special_material', k.quote.material_sen]] as const)
-        if (s > 0) lines.push({ kind: q, description: k.quote.description, qty: 1, unit_sen: s, amount_sen: s });
-      if (!lines.length) throw conflict('nothing_to_bill');
-      if (!x.member && !x.is_warranty) { const fee: number = await setting(t, 'non_member_sen'); if (fee > 0) lines.push({ kind: 'non_member', description: '上门服务费', qty: 1, unit_sen: fee, amount_sen: fee, calc: { en: 'On-site service fee', ms: 'Caj servis di tempat' } }); }
-      ref = x; link = { ticket_id: x.id };
-    } else return await billNoAccess(t, c, uuid(b, 'visit_id'));
-    const d = await today(t);
-    const due = b.due_date ? date(b, 'due_date') : (await t`select today() + ${await setting(t, 'bill_due_days')}::int d`)[0].d;
-    if (due < d) throw bad('field_invalid', { field: 'due_date' });
-    const total = lines.reduce((a, l) => a + l.amount_sen, 0);
-    const [bill] = await t`insert into bills ${t({ owner_id: ref.owner_id, unit_id: ref.unit_id, kind, ...link, due_date: due, total_sen: total, created_by: u.id })} returning *`;
-    for (const l of lines) await t`insert into bill_items ${t({ ...l, calc: l.calc ? t.json(l.calc) : null, bill_id: bill.id })}`;
-    if (kind === 'repair') await t`update tickets set status = 'awaiting_payment' where id = ${ref.id}`;
-    await audit(t, c, 'bill_created', 'bill', bill.id, null, { no: bill.no, ticket: ref.no, total_sen: total, due_date: due, lines });
-    return { id: bill.id, no: bill.no, total_sen: total };
-  }));
+  const b = await body(c);
+  return c.json(await tx(async t => oneOf(b, 'kind', ['repair', 'no_access']) === 'repair'
+    ? billRepair(t, c, uuid(b, 'ticket_id'), b.due_date ? date(b, 'due_date') : null) : billNoAccess(t, c, uuid(b, 'visit_id'))));
 });
 
 money.patch('/bills/:id', need('admin'), async c => {
@@ -300,18 +297,18 @@ money.get('/wages', need('admin', 'technician'), async c => {
   if (!/^20\d\d-(0[1-9]|1[0-2])$/.test(m)) throw bad('field_invalid', { field: 'month' });
   if (who && !isUuid(who)) throw bad('field_invalid', { field: 'technician_id' });
   const fee: number = await setting(t, 'non_member_sen');
-  const rows = await t`select v.id, v.kind, v.visited_at, h.name technician_name, k.id ticket_id, k.no ticket_no, k.location, k.is_warranty, x.name unit_name, b.no bill_no, coalesce(b.status, 'none') bill_status, coalesce(v.tech_bp, h.share_bp) share_bp,
+  const rows = await t`select v.id, v.kind, v.visited_at, h.name technician_name, k.id ticket_id, k.no ticket_no, k.location, k.is_warranty, k.job, k.fee_sen, x.name unit_name, b.no bill_no, coalesce(b.status, 'none') bill_status, coalesce(v.tech_bp, h.share_bp) share_bp,
       case when v.kind = 'repair' then coalesce((select json_agg(json_build_object('code', i.code, 'name', i.name, 'qty', i.qty, 'amount_sen', i.amount_sen) order by i.id) from (select ti.id, pi.code, ti.name, ti.qty, ti.amount_sen from ticket_items ti left join price_items pi on pi.id = ti.price_item_id where ti.ticket_id = k.id and ti.kind = 'labor') i), '[]') else '[]' end items,
       case when v.kind = 'no_access' then coalesce((select sum(amount_sen)::int from bill_items where bill_id = b.id and kind = 'no_access'), 0)
-        else (select coalesce(sum(amount_sen), 0)::int from ticket_items where ticket_id = k.id and kind = 'labor') + coalesce((select labor_sen from approvals where ticket_id = k.id and kind = 'special_quote' and status = 'approved' order by decided_at desc limit 1), 0) end labor_sen,
-      case when v.kind <> 'repair' then 0 when b.id is not null then coalesce((select sum(amount_sen)::int from bill_items where bill_id = b.id and kind = 'non_member'), 0) when k.member or k.is_warranty then 0 else ${fee}::int end visit_sen,
+        else k.fee_sen + (select coalesce(sum(amount_sen), 0)::int from ticket_items where ticket_id = k.id and kind = 'labor') + coalesce((select labor_sen from approvals where ticket_id = k.id and kind = 'special_quote' and status = 'approved' order by decided_at desc limit 1), 0) end labor_sen,
+      case when v.kind <> 'repair' then 0 when b.id is not null then coalesce((select sum(amount_sen)::int from bill_items where bill_id = b.id and kind = 'non_member'), 0) when k.member or k.is_warranty or k.job = 'inspection' then 0 else ${fee}::int end visit_sen,
       case when v.kind = 'repair' then (select coalesce(sum(amount_sen), 0)::int from ticket_items where ticket_id = k.id and kind = 'material' and paid_by = 'technician') else 0 end material_sen,
       (select json_agg(json_build_object('kind', p.kind, 'amount_sen', p.amount_sen, 'status', p.status)) from payouts p where p.bill_id = b.id and p.technician_id = v.technician_id and p.status <> 'void') payouts
     from visits v join users h on h.id = v.technician_id join tickets k on k.id = v.ticket_id join units x on x.id = k.unit_id
       left join bills b on b.status <> 'void' and ((v.kind = 'repair' and b.ticket_id = k.id) or (v.kind = 'no_access' and b.visit_id = v.id))
     where v.status = 'approved' and to_char(v.visited_at at time zone 'Asia/Kuala_Lumpur', 'YYYY-MM') = ${m} ${who ? t`and v.technician_id = ${who}` : t``} order by v.visited_at, v.id`;
   const out = rows.map(x0 => {
-    const r: any = { ...x0, base_sen: x0.labor_sen + x0.visit_sen };
+    const r: any = { ...x0, base_sen: x0.labor_sen + x0.visit_sen, items: x0.job === 'inspection' && x0.kind === 'repair' ? [{ code: '', name: '退房检查', qty: 1, amount_sen: x0.fee_sen }] : x0.items };
     const pay = (k: string[]) => (r.payouts ?? []).filter((p: any) => k.includes(p.kind)).reduce((a: number, p: any) => a + p.amount_sen, 0), done = !!r.payouts?.length;
     const share_sen = done ? pay(['tech_labor', 'tech_no_access']) : Math.round(r.base_sen * r.share_bp / 10000), material_sen = done ? pay(['tech_material']) : r.material_sen;
     const state = r.is_warranty && !r.base_sen ? 'warranty' : done ? (r.payouts.every((p: any) => p.status === 'paid') ? 'paid' : 'due') : r.bill_status === 'none' ? 'unbilled' : 'waiting_owner';

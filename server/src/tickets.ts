@@ -5,7 +5,8 @@ import type { Body, Sql, User } from './core.ts';
 import { attach } from './files.ts';
 import { isMember, myUnit } from './units.ts';
 import { planTicket } from './zones.ts';
-import { billNoAccess } from './money.ts';
+import { billNoAccess, billRepair } from './money.ts';
+import { agreedLabor, checkComplete, inspectionOf, sendReport } from './inspect.ts';
 
 export const tickets = new Hono();
 /** 师傅现在是否需要联络人／门锁：只限获派而且还要上门的工单 */
@@ -28,13 +29,14 @@ async function setStatus(t: Sql, c: Context | null, x: any, status: string, extr
 
 // ───────── 同意和费用计算 ─────────
 export async function costs(t: Sql, ticketId: string) {
-  const items = await t`select i.*, p.name_ms, p.name_en from ticket_items i left join price_items p on p.id = i.price_item_id where i.ticket_id = ${ticketId} order by i.kind, i.name`;
+  const [tk] = await t`select job, fee_sen, inspection_id from tickets where id = ${ticketId}`;
+  const items: any[] = tk.job === 'inspection' ? [{ id: 'fee', kind: 'labor', name: '退房检查', name_zh: '退房检查', name_en: 'Move-out inspection', name_ms: 'Pemeriksaan keluar', qty: 1, unit_sen: tk.fee_sen, amount_sen: tk.fee_sen }] : await t`select i.*, p.name_ms, p.name_en from ticket_items i left join price_items p on p.id = i.price_item_id where i.ticket_id = ${ticketId} order by i.kind, i.name`;
   const [quote] = await t`select * from approvals where ticket_id = ${ticketId} and kind = 'special_quote' and status = 'approved'`;
   const [mat] = await t`select * from approvals where ticket_id = ${ticketId} and kind = 'material' and status = 'approved'`;
   const pending = await t`select * from approvals where ticket_id = ${ticketId} and status = 'pending'`;
   const sum = (k: string) => items.filter(i => i.kind === k).reduce((a, i) => a + i.amount_sen, 0);
   const material = sum('material') + (quote?.material_sen ?? 0);           // 整张工单累计，不能拆细避开上限
-  const threshold: number = await setting(t, 'material_threshold_sen');
+  const threshold: number = tk.inspection_id ? 0 : await setting(t, 'material_threshold_sen');   // 退房报告已列明材料费，超过就要再问屋主
   const agreed = Math.max(threshold, mat?.material_sen ?? 0, quote?.material_sen ?? 0);
   return { items, quote, material, labor: sum('labor') + (quote?.labor_sen ?? 0), consentOk: material <= agreed, pending };
 }
@@ -58,10 +60,10 @@ export async function warranty(t: Sql, x: any) {
 tickets.get('/tickets', async c => {
   const u = me(c), s = db();
   const scope = u.role === 'owner' ? s`t.owner_id = ${u.id}` : u.role === 'technician' ? s`(t.technician_id = ${u.id})` : s`true`;
-  return c.json(await s`select t.id, t.no, t.status, t.returned_to, t.location, t.description, t.scheduled_date, t.created_at, t.completed_at, t.is_warranty, t.service, t.target_date, x.zone_id, z.name_zh zone_zh, z.name_en zone_en,
+  return c.json(await s`select t.id, t.no, t.status, t.returned_to, t.location, t.description, t.scheduled_date, t.created_at, t.completed_at, t.is_warranty, t.service, t.job, t.report_status, t.target_date, x.zone_id, z.name_zh zone_zh, z.name_en zone_en,
       t.technician_id, t.claimed_by is not null claimed, ${u.role === 'owner' ? s`` : s`t.prep_note,`} x.name unit_name, x.area, x.address, x.lat, x.lng, h.name technician_name
       ${u.role === 'admin' ? s`, o.name owner_name, t.contact_name, t.contact_phone` : s``},
-      (select count(*)::int from approvals a where a.ticket_id = t.id and a.status = 'pending') pending_approvals
+      (select count(*)::int from approvals a where a.ticket_id = t.id and a.status = 'pending') + (t.report_status is not distinct from 'sent')::int pending_approvals
     from tickets t join units x on x.id = t.unit_id left join zones z on z.id = x.zone_id join users o on o.id = t.owner_id left join users h on h.id = t.technician_id
     where ${scope} order by t.created_at desc limit 1000`);
 });
@@ -91,13 +93,14 @@ tickets.get('/tickets/:id', async c => {
     if (!techCanEnter(x)) { delete o.contact_name; delete o.contact_phone; o.has_access = false; }
   }
   if (u.role === 'owner') { delete o.technician_phone; delete o.prep_note; }
-  o.wait_min = await setting(t, 'no_access_wait_min'); o.no_access_sen = await setting(t, 'no_access_sen'); o.surcharge_sen = x.member || x.is_warranty ? 0 : await setting(t, 'non_member_sen'); o.warranty_days = await setting(t, 'warranty_days');
+  o.wait_min = await setting(t, 'no_access_wait_min'); o.no_access_sen = await setting(t, 'no_access_sen'); o.surcharge_sen = x.member || x.is_warranty || x.job === 'inspection' ? 0 : await setting(t, 'non_member_sen'); o.warranty_days = await setting(t, 'warranty_days');
   o.can_view_access = o.has_access && (u.role === 'admin' || u.role === 'technician');
   o.items = k.items; o.labor_sen = k.labor; o.material_sen = k.material; o.consent_ok = k.consentOk;
   o.approvals = await t`select a.*, d.name decided_by_name from approvals a left join users d on d.id = a.decided_by where a.ticket_id = ${id} order by a.requested_at desc`;
   o.visits = await t`select v.id, v.kind, v.visited_at, v.arrived_at, v.note, v.status, v.review_note, h.name technician_name, (select b.no from bills b where b.visit_id = v.id and b.status <> 'void') bill_no from visits v join users h on h.id = v.technician_id where v.ticket_id = ${id} order by v.visited_at`;
   o.files = await t`select id, kind, visit_id, mime, created_at from files where ticket_id = ${id} order by created_at`;
-  o.warranty = await warranty(t, x);
+  if (x.inspection_id) o.files = [...await t`select id, 'issue' kind, null visit_id, mime, created_at from files where id in (select unnest(i.file_ids) from inspection_items i where i.ticket_id = ${x.inspection_id} and i.agreed) order by created_at`, ...o.files];   // 检查时拍的问题照片
+  o.warranty = await warranty(t, x); o.inspection = await inspectionOf(t, x, u.role);
   o.returns = await t`select id, no, status, created_at, completed_at from tickets where root_ticket_id = ${x.root_ticket_id ?? id} order by created_at`;
   if (u.role !== 'technician') o.bills = await t`select id, no, kind, status, total_sen, due_date from bills where ticket_id = ${id} or visit_id in (select id from visits where ticket_id = ${id}) order by created_at`;
   return c.json(o);
@@ -137,7 +140,7 @@ tickets.patch('/tickets/:id', need('owner', 'admin'), async c => {
     if (!(x.status === 'new' || (x.status === 'returned' && x.returned_to === 'owner'))) throw conflict('wrong_status', { status: x.status });
     const access = str(b, 'access', { opt: true, max: 1000 });
     await attach(t, me(c), uuids(b, 'file_ids', 10), 'issue', { ticket_id: id });
-    await setStatus(t, c, x, 'new', { location: str(b, 'location', { max: 80 }), description: str(b, 'description', { max: 2000 }), contact_name: str(b, 'contact_name', { max: 100 }),
+    await setStatus(t, c, x, 'new', { location: x.job === 'inspection' ? x.location : str(b, 'location', { max: 80 }), description: str(b, 'description', { max: 2000 }), contact_name: str(b, 'contact_name', { max: 100 }),
       contact_phone: str(b, 'contact_phone', { max: 30 }), ...(access ? { access_enc: await seal(access) } : {}) }, '', 'ticket_resubmitted');
   });
   return c.json({ ok: true });
@@ -402,6 +405,8 @@ tickets.put('/tickets/:id/items', need('technician', 'admin'), async c => {
     const x = await lockTicket(t, c, id);
     u.role === 'admin' ? mustBe(x, 'in_progress', 'pending_review', 'completed') : mustBe(x, 'in_progress');
     if (x.is_warranty) throw conflict('warranty_no_charge');
+    if (x.job === 'inspection') throw conflict('wrong_status');
+    const cap = x.inspection_id ? await agreedLabor(t, x.inspection_id) : null;
     if ((await t`select 1 from bills where ticket_id = ${id} and status <> 'void'`).length) throw conflict('already_billed');
     const before = await t`select kind, name, qty, unit_sen from ticket_items where ticket_id = ${id}`;
     await t`delete from ticket_items where ticket_id = ${id}`;
@@ -409,7 +414,8 @@ tickets.put('/tickets/:id/items', need('technician', 'admin'), async c => {
     for (const l of labor) {
       const [p] = await t`select * from price_items where id = ${uuid(l ?? {}, 'price_item_id')} and active`;
       if (!p) throw bad('field_invalid', { field: 'price_item_id' });
-      const qty = int(l, 'qty', 1, 100);
+      const qty = int(l, 'qty', 1, 100), a = cap?.get(p.id);
+      if (cap) { if (!a || qty > a.qty) throw conflict('over_agreed'); p.labor_sen = a.unit; }   // 照屋主同意的价钱
       await t`insert into ticket_items ${t({ ticket_id: id, kind: 'labor', price_item_id: p.id, name: p.name_zh, qty, unit_sen: p.labor_sen, amount_sen: p.labor_sen * qty, added_by: u.id })}`;
     }
     for (const m of mats) {
@@ -437,6 +443,7 @@ tickets.post('/tickets/:id/quote', need('admin'), async c => {
   await tx(async t => {
     const x = await lockTicket(t, c, id);
     mustBe(x, 'new', 'to_schedule', 'scheduled', 'in_progress', 'returned');
+    if (x.job === 'inspection' || x.inspection_id) throw conflict('over_agreed');
     const labor_sen = int(b, 'labor_sen'), material_sen = int(b, 'material_sen');
     if (labor_sen + material_sen <= 0) throw bad('field_invalid', { field: 'labor_sen' });
     await t`update approvals set status = 'superseded' where ticket_id = ${id} and kind = 'special_quote' and status = 'pending'`;
@@ -471,6 +478,7 @@ tickets.post('/tickets/:id/submit', need('technician'), async c => {
     const photos = uuids(b, 'file_ids', 10);
     if (!photos.length) throw bad('photo_required');
     if (kind === 'repair') {
+      if (x.job === 'inspection') await checkComplete(t, id);
       const k = await checkConsent(t, id);
       if (!x.is_warranty && !k.items.length && !k.quote) throw bad('items_required');
     }
@@ -482,7 +490,7 @@ tickets.post('/tickets/:id/submit', need('technician'), async c => {
     }
     const [v] = await t`insert into visits ${t({ ticket_id: id, technician_id: u.id, kind, arrived_at: x.arrived_at, tech_bp: u.share_bp, note: str(b, 'note', { max: 1000 }) })} returning *`;
     await attach(t, u, photos, 'work', { ticket_id: id, visit_id: v.id });
-    const advice = str(b, 'replacement_advised', { opt: true, max: 500 });
+    const advice = x.job === 'inspection' ? '' : str(b, 'replacement_advised', { opt: true, max: 500 });
     // 报修后才付清会员费的，也算会员价；报修时已是会员的不受影响
     const member = x.member || await isMember(t, x.unit_id); if (member !== x.member) await t`update tickets set member = ${member} where id = ${id}`;
     await setStatus(t, c, x, 'pending_review', advice ? { replacement_advised: advice, replacement_response: null } : {}, '', kind === 'repair' ? 'work_submitted' : 'no_access_submitted');
@@ -505,7 +513,8 @@ tickets.post('/tickets/:id/verify', need('admin'), async c => {
     else if (v.kind === 'repair') {
       await checkConsent(t, id);
       await setStatus(t, c, x, 'completed', { completed_at: new Date() }, note, 'work_verified');
-      if (!x.is_warranty) await t`update tickets set warranty_until = (today() + make_interval(days => ${await setting(t, 'warranty_days')}))::date where id = ${id}`;
+      if (x.job === 'inspection') { await sendReport(t, id); if (x.fee_sen > 0) return { visit_id: v.id, kind: v.kind, bill_no: (await billRepair(t, c, id)).no }; }
+      else if (!x.is_warranty) await t`update tickets set warranty_until = (today() + make_interval(days => ${await setting(t, 'warranty_days')}))::date where id = ${id}`;
     } else {
       const next = oneOf(b, 'next', ['to_schedule', 'cancelled']);
       // 重新安排：自动排到该区下一次上门的日子
